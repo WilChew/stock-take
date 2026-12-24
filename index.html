@@ -1017,8 +1017,10 @@
       cameraMode: null,
       mediaStream: null,
       barcodeDetector: null,
+      detectorPromise: null,
+      engineName: '',
+      lastStatusUpdate: 0,
       scanLoopTimer: null,
-      useCanvasFallback: false,
       scanCanvas: null,
       torchOn: false,
       zoomOn: false,
@@ -1633,32 +1635,56 @@
       };
     }
 
-    async function getBarcodeDetector() {
-      const DetectorClass =
-        (typeof window.BarcodeDetector === 'function' ? window.BarcodeDetector : null) ||
-        (window.BarcodeDetectionAPI && typeof window.BarcodeDetectionAPI.BarcodeDetector === 'function'
-          ? window.BarcodeDetectionAPI.BarcodeDetector
-          : null);
+    function getBarcodeDetector() {
+      if (state.barcodeDetector) return Promise.resolve(state.barcodeDetector);
+      if (state.detectorPromise) return state.detectorPromise;
 
-      if (!DetectorClass) return null;
+      state.detectorPromise = (async () => {
+        const isNative = typeof window.BarcodeDetector === 'function';
+        const DetectorClass = isNative
+          ? window.BarcodeDetector
+          : (window.BarcodeDetectionAPI && typeof window.BarcodeDetectionAPI.BarcodeDetector === 'function'
+            ? window.BarcodeDetectionAPI.BarcodeDetector
+            : null);
 
-      try {
-        let formats = DETECTOR_FORMATS;
-        if (typeof DetectorClass.getSupportedFormats === 'function') {
-          const supported = await DetectorClass.getSupportedFormats();
-          if (Array.isArray(supported) && supported.length > 0) {
-            const filtered = DETECTOR_FORMATS.filter((fmt) => supported.includes(fmt));
-            if (filtered.length > 0) formats = filtered;
+        if (!DetectorClass) return null;
+
+        state.engineName = isNative ? 'Native' : 'WASM';
+
+        try {
+          let formats = DETECTOR_FORMATS;
+          if (typeof DetectorClass.getSupportedFormats === 'function') {
+            const supported = await DetectorClass.getSupportedFormats();
+            if (Array.isArray(supported) && supported.length > 0) {
+              const filtered = DETECTOR_FORMATS.filter((fmt) => supported.includes(fmt));
+              if (filtered.length > 0) formats = filtered;
+            }
+          }
+          state.barcodeDetector = new DetectorClass({ formats });
+        } catch (_) {
+          try {
+            state.barcodeDetector = new DetectorClass();
+          } catch (__) {
+            state.detectorPromise = null;
+            return null;
           }
         }
-        return new DetectorClass({ formats });
-      } catch (_) {
+        return state.barcodeDetector;
+      })();
+
+      return state.detectorPromise;
+    }
+
+    function preloadBarcodeDetector() {
+      getBarcodeDetector().then((detector) => {
+        if (!detector) return;
         try {
-          return new DetectorClass();
-        } catch (__) {
-          return null;
-        }
-      }
+          const tiny = document.createElement('canvas');
+          tiny.width = 16;
+          tiny.height = 16;
+          detector.detect(tiny).catch(() => {});
+        } catch (_) {}
+      }).catch(() => {});
     }
 
     async function openHdCameraStream() {
@@ -1765,18 +1791,33 @@
         const video = el.cameraVideo;
         if (video.readyState >= 2 && video.videoWidth > 0 && state.barcodeDetector) {
           try {
-            let source = video;
-            if (state.useCanvasFallback) {
-              if (!state.scanCanvas) {
-                state.scanCanvas = document.createElement('canvas');
-              }
-              state.scanCanvas.width = video.videoWidth;
-              state.scanCanvas.height = video.videoHeight;
-              state.scanCanvas.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0);
-              source = state.scanCanvas;
-            }
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const cropW = Math.round(vw * 0.88);
+            const cropH = Math.round(vh * 0.52);
+            const cropX = Math.round((vw - cropW) / 2);
+            const cropY = Math.round((vh - cropH) / 2);
+            const scale = cropW > 1280 ? (1280 / cropW) : 1;
+            const targetW = Math.round(cropW * scale);
+            const targetH = Math.round(cropH * scale);
 
-            const barcodes = await state.barcodeDetector.detect(source);
+            if (!state.scanCanvas) {
+              state.scanCanvas = document.createElement('canvas');
+            }
+            if (state.scanCanvas.width !== targetW || state.scanCanvas.height !== targetH) {
+              state.scanCanvas.width = targetW;
+              state.scanCanvas.height = targetH;
+            }
+            state.scanCanvas.getContext('2d', { willReadFrequently: true }).drawImage(
+              video,
+              cropX, cropY, cropW, cropH,
+              0, 0, targetW, targetH
+            );
+
+            const t0 = performance.now();
+            const barcodes = await state.barcodeDetector.detect(state.scanCanvas);
+            const elapsed = Math.round(performance.now() - t0);
+
             if (Array.isArray(barcodes) && barcodes.length > 0) {
               const hit = barcodes.find((b) => b && b.rawValue && String(b.rawValue).trim());
               if (hit) {
@@ -1784,15 +1825,28 @@
                 return;
               }
             }
-          } catch (_) {
-            if (!state.useCanvasFallback) {
-              state.useCanvasFallback = true;
+
+            const now = Date.now();
+            if (now - state.lastStatusUpdate >= 400) {
+              state.lastStatusUpdate = now;
+              setCameraStatus(
+                (state.engineName || 'HD') +
+                ' \u00B7 ' + targetW + 'x' + targetH +
+                ' \u00B7 ' + elapsed + 'ms \u00B7 Hold ~20cm away',
+                'success'
+              );
+            }
+          } catch (err) {
+            const now = Date.now();
+            if (now - state.lastStatusUpdate >= 800) {
+              state.lastStatusUpdate = now;
+              setCameraStatus('Scan frame error: ' + (err && err.message ? err.message : String(err)), 'error');
             }
           }
         }
 
         scheduleNextDetect();
-      }, 75);
+      }, 40);
     }
 
     function setCameraStatus(text, tone = '') {
@@ -1839,7 +1893,7 @@
         const detector = await getBarcodeDetector();
         if (detector) {
           state.barcodeDetector = detector;
-          state.useCanvasFallback = false;
+          state.lastStatusUpdate = 0;
 
           const stream = await openHdCameraStream();
           state.mediaStream = stream;
@@ -1854,7 +1908,7 @@
           state.isCameraRunning = true;
           el.cameraToggleBtn.textContent = '\u23F9 Stop';
           el.cameraToggleBtn.classList.add('active');
-          setCameraStatus('Fast HD scanner active. Point at any barcode.', 'success');
+          setCameraStatus((state.engineName || 'HD') + ' scanner active \u00B7 Hold ~20cm away', 'success');
           scheduleNextDetect();
           return;
         }
@@ -2153,6 +2207,7 @@
       initRoundControls();
       initCameraControls();
       initManualControls();
+      preloadBarcodeDetector();
 
       el.refreshBtn.addEventListener('click', () => {
         syncBranchState({ silent: false });

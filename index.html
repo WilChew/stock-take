@@ -1,0 +1,1800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Stock Take</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <style>
+    :root {
+      --color-bg: #f1f5f9;
+      --color-surface: #ffffff;
+      --color-surface-subtle: #f8fafc;
+      --color-text: #0f172a;
+      --color-text-muted: #475569;
+      --color-border: #cbd5e1;
+      --color-border-light: #e2e8f0;
+      --color-primary: #1d4ed8;
+      --color-primary-hover: #1e40af;
+      --color-primary-soft: #eff6ff;
+      --color-success: #047857;
+      --color-success-bg: #ecfdf5;
+      --color-success-border: #6ee7b7;
+      --color-warning: #b45309;
+      --color-warning-bg: #fffbeb;
+      --color-warning-border: #fcd34d;
+      --color-danger: #b91c1c;
+      --color-danger-bg: #fef2f2;
+      --color-danger-border: #fca5a5;
+      --color-pending: #1d4ed8;
+      --color-pending-bg: #eff6ff;
+      --color-locked: #0f172a;
+      --color-locked-accent: #fbbf24;
+
+      --space-1: 0.25rem;
+      --space-2: 0.5rem;
+      --space-3: 0.75rem;
+      --space-4: 1rem;
+      --space-5: 1.25rem;
+      --space-6: 1.5rem;
+
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --radius-full: 9999px;
+
+      --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
+      --shadow-md: 0 4px 10px -2px rgb(15 23 42 / 0.08);
+
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.45;
+      color: var(--color-text);
+      background-color: var(--color-bg);
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    /* Header */
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--color-locked);
+      color: #ffffff;
+      box-shadow: var(--shadow-md);
+    }
+
+    .header-inner {
+      max-width: 560px;
+      margin: 0 auto;
+      padding: var(--space-3) var(--space-4);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-3);
+      flex-wrap: wrap;
+    }
+
+    .app-title {
+      margin: 0;
+      font-size: 1.125rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+
+    .branch-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.3rem 0.75rem;
+      border-radius: var(--radius-full);
+      background: rgba(251, 191, 36, 0.16);
+      border: 1.5px solid var(--color-locked-accent);
+      color: #fef3c7;
+      font-weight: 700;
+      font-size: 0.875rem;
+      max-width: 100%;
+      word-break: break-all;
+    }
+
+    .branch-badge.unset {
+      background: rgba(248, 113, 113, 0.2);
+      border-color: #f87171;
+      color: #fee2e2;
+    }
+
+    .config-banner {
+      background: var(--color-warning-bg);
+      border-bottom: 2px solid var(--color-warning-border);
+      color: #78350f;
+      font-size: 0.875rem;
+      padding: var(--space-2) var(--space-4);
+    }
+
+    .config-banner-inner {
+      max-width: 560px;
+      margin: 0 auto;
+      display: flex;
+      align-items: flex-start;
+      gap: var(--space-2);
+    }
+
+    /* Main Layout */
+    .container {
+      max-width: 560px;
+      margin: 0 auto;
+      padding: var(--space-3);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+      padding-bottom: var(--space-5);
+    }
+
+    #workspaceSection {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+    }
+
+    .card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border-light);
+      border-radius: var(--radius-lg);
+      padding: 0.875rem 1rem;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card.scan-flash {
+      animation: scanFlash 420ms ease-out;
+    }
+
+    @keyframes scanFlash {
+      0% {
+        box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.55);
+        border-color: #10b981;
+      }
+      100% {
+        box-shadow: var(--shadow-sm);
+        border-color: var(--color-border-light);
+      }
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      margin-bottom: var(--space-2);
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--color-text);
+    }
+
+    .card-subtitle {
+      margin: 0 0 var(--space-3);
+      font-size: 0.875rem;
+      color: var(--color-text-muted);
+    }
+
+    /* Compact Round Row */
+    .round-row {
+      display: flex;
+      align-items: center;
+      gap: var(--space-3);
+    }
+
+    .round-row label {
+      font-size: 0.95rem;
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .round-row select {
+      flex: 1;
+      min-width: 0;
+      min-height: 44px;
+      font-weight: 600;
+    }
+
+    .round-custom-row {
+      display: flex;
+      align-items: center;
+      gap: var(--space-3);
+      margin-top: var(--space-2);
+    }
+
+    .round-custom-row label {
+      font-size: 0.875rem;
+      white-space: nowrap;
+      flex-shrink: 0;
+      color: var(--color-text-muted);
+    }
+
+    .round-custom-row input {
+      max-width: 140px;
+      min-height: 44px;
+      text-align: center;
+      font-weight: 700;
+    }
+
+    /* Forms & Controls */
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-1);
+      margin-bottom: var(--space-3);
+    }
+
+    .field:last-child {
+      margin-bottom: 0;
+    }
+
+    label {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--color-text);
+    }
+
+    input[type="text"],
+    input[type="number"],
+    select {
+      width: 100%;
+      min-height: 46px;
+      padding: 0.5rem 0.75rem;
+      font-family: inherit;
+      font-size: 1rem;
+      color: var(--color-text);
+      background: var(--color-surface);
+      border: 1.5px solid var(--color-border);
+      border-radius: var(--radius-md);
+      transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+    }
+
+    input[type="text"]:focus,
+    input[type="number"]:focus,
+    select:focus {
+      outline: none;
+      border-color: var(--color-primary);
+      box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.18);
+    }
+
+    #barcodeInput {
+      font-family: var(--font-mono);
+      font-size: 1.0625rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    /* Buttons */
+    button,
+    .btn {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0.55rem 1rem;
+      font-family: inherit;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      border-radius: var(--radius-md);
+      border: 1.5px solid transparent;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-2);
+      transition: background-color var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+      touch-action: manipulation;
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--color-primary);
+      outline-offset: 2px;
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--color-primary);
+      color: #ffffff;
+      width: 100%;
+      min-height: 50px;
+      font-size: 1rem;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--color-primary-hover);
+    }
+
+    .btn-secondary {
+      background: var(--color-surface-subtle);
+      color: var(--color-text);
+      border-color: var(--color-border);
+      width: 100%;
+      min-height: 48px;
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: #e2e8f0;
+    }
+
+    .barcode-row {
+      display: flex;
+      align-items: stretch;
+      gap: var(--space-2);
+    }
+
+    .barcode-row input {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .btn-camera-inline {
+      flex-shrink: 0;
+      min-height: 46px;
+      padding: 0 1rem;
+      font-size: 0.9375rem;
+      font-weight: 700;
+      background: #0f766e;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+
+    .btn-camera-inline:hover:not(:disabled) {
+      background: #115e59;
+    }
+
+    .btn-camera-inline.active {
+      background: var(--color-danger);
+    }
+
+    .btn-camera-inline.active:hover:not(:disabled) {
+      background: #991b1b;
+    }
+
+    .btn-retry {
+      min-height: 44px;
+      padding: 0.4rem 0.875rem;
+      font-size: 0.875rem;
+      background: var(--color-danger);
+      color: #ffffff;
+      flex-shrink: 0;
+    }
+
+    .btn-retry:hover:not(:disabled) {
+      background: #991b1b;
+    }
+
+    .btn-stack {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+      margin-top: var(--space-4);
+    }
+
+    /* Link Preview */
+    .link-preview-box {
+      margin-top: var(--space-3);
+      padding: var(--space-3);
+      background: var(--color-surface-subtle);
+      border: 1.5px dashed var(--color-border);
+      border-radius: var(--radius-md);
+    }
+
+    .link-preview-box input {
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+      min-height: 44px;
+      background: var(--color-surface);
+    }
+
+    .inline-alert {
+      margin-top: var(--space-2);
+      padding: var(--space-2) var(--space-3);
+      border-radius: var(--radius-md);
+      font-size: 0.85rem;
+      font-weight: 600;
+      border: 1.5px solid var(--color-warning-border);
+      background: var(--color-warning-bg);
+      color: #78350f;
+    }
+
+    /* Scanner */
+    .reader-container {
+      margin-top: var(--space-3);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: #0f172a;
+      border: 2px solid var(--color-border-light);
+    }
+
+    #reader {
+      width: 100%;
+    }
+
+    #reader video {
+      border-radius: var(--radius-sm);
+    }
+
+    .camera-status {
+      margin: var(--space-2) 0 0;
+      font-size: 0.85rem;
+      color: var(--color-text-muted);
+      min-height: 1.2rem;
+    }
+
+    .camera-status.error {
+      color: var(--color-danger);
+      font-weight: 600;
+    }
+
+    .camera-status.success {
+      color: var(--color-success);
+      font-weight: 600;
+    }
+
+    /* Quantity Input */
+    #qtyInput {
+      font-size: 1.0625rem;
+      font-weight: 700;
+    }
+
+    .header-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-2);
+    }
+
+    .btn-refresh {
+      min-height: 36px;
+      min-width: 36px;
+      padding: 0.25rem 0.65rem;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: var(--color-surface-subtle);
+      color: var(--color-text);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-full);
+    }
+
+    .btn-refresh:hover:not(:disabled) {
+      background: #e2e8f0;
+    }
+
+    /* Recent Records */
+    .badge-count {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.15rem 0.6rem;
+      border-radius: var(--radius-full);
+      background: var(--color-surface-subtle);
+      border: 1px solid var(--color-border);
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--color-text-muted);
+      white-space: nowrap;
+    }
+
+    .recent-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+    }
+
+    .recent-empty {
+      margin: 0;
+      padding: var(--space-4) var(--space-3);
+      text-align: center;
+      color: var(--color-text-muted);
+      font-size: 0.9rem;
+      background: var(--color-surface-subtle);
+      border-radius: var(--radius-md);
+      border: 1px dashed var(--color-border);
+    }
+
+    .log-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-3);
+      padding: 0.625rem 0.75rem;
+      background: var(--color-surface-subtle);
+      border: 1px solid var(--color-border-light);
+      border-radius: var(--radius-md);
+    }
+
+    .log-item.status-error {
+      background: var(--color-danger-bg);
+      border-color: var(--color-danger-border);
+    }
+
+    .log-item.status-success {
+      border-left: 4px solid var(--color-success);
+    }
+
+    .log-item.status-pending {
+      border-left: 4px solid var(--color-pending);
+    }
+
+    .log-main {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+
+    .log-top {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--space-2);
+    }
+
+    .log-barcode {
+      font-family: var(--font-mono);
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--color-text);
+      word-break: break-all;
+    }
+
+    .log-qty {
+      font-size: 0.8125rem;
+      font-weight: 700;
+      color: var(--color-primary);
+      background: var(--color-primary-soft);
+      padding: 0.1rem 0.45rem;
+      border-radius: var(--radius-sm);
+    }
+
+    .log-meta {
+      font-size: 0.78rem;
+      color: var(--color-text-muted);
+    }
+
+    .log-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: var(--space-2);
+      flex-shrink: 0;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.2rem 0.55rem;
+      border-radius: var(--radius-full);
+      font-size: 0.75rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .status-pill.pending {
+      background: var(--color-pending-bg);
+      color: var(--color-pending);
+    }
+
+    .status-pill.success {
+      background: var(--color-success-bg);
+      color: var(--color-success);
+    }
+
+    .status-pill.error {
+      background: var(--color-danger-bg);
+      color: var(--color-danger);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: max(1rem, env(safe-area-inset-bottom));
+      transform: translateX(-50%) translateY(120%);
+      z-index: 60;
+      max-width: min(92vw, 480px);
+      padding: 0.7rem 1.1rem;
+      border-radius: var(--radius-full);
+      background: #0f172a;
+      color: #ffffff;
+      font-size: 0.9rem;
+      font-weight: 600;
+      box-shadow: var(--shadow-md);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 200ms ease, opacity 200ms ease;
+      text-align: center;
+    }
+
+    .toast.show {
+      transform: translateX(-50%) translateY(0);
+      opacity: 1;
+    }
+
+    .toast.success {
+      background: var(--color-success);
+    }
+
+    .toast.error {
+      background: var(--color-danger);
+    }
+
+    .toast.warning {
+      background: var(--color-warning);
+    }
+
+    .app-footer {
+      text-align: center;
+      padding: 0 var(--space-4) var(--space-5);
+      font-size: 0.78rem;
+      color: var(--color-text-muted);
+    }
+
+    @media (min-width: 640px) {
+      .container {
+        padding: var(--space-4);
+        gap: var(--space-4);
+      }
+
+      #workspaceSection {
+        gap: var(--space-4);
+      }
+
+      .card {
+        padding: var(--space-4) var(--space-5);
+      }
+
+      .btn-stack {
+        flex-direction: row;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <h1 class="app-title">Stock Take</h1>
+      <div id="branchBadge" class="branch-badge unset" aria-live="polite">No Branch</div>
+    </div>
+    <div id="configBanner" class="config-banner" role="alert" hidden>
+      <div class="config-banner-inner">
+        <span aria-hidden="true">&#9888;</span>
+        <span>Google Apps Script URL is not configured. Update <code>CONFIG.APPS_SCRIPT_URL</code> in <code>index.html</code> before live stock take.</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 1. Shown when ?branch= parameter is missing -->
+    <section id="branchSetupSection" class="card" aria-labelledby="branchSetupTitle" hidden>
+      <div class="card-header">
+        <h2 id="branchSetupTitle" class="card-title">Select Branch or Generate Link</h2>
+      </div>
+      <p class="card-subtitle">No <code>?branch=</code> parameter detected. Choose a preset branch or enter a new branch name to start or copy its dedicated link.</p>
+
+      <div class="field">
+        <label for="branchSelect">Preset Branch</label>
+        <select id="branchSelect">
+          <option value="">-- Select Branch --</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="branchCustomInput">Or enter a custom branch name (overrides dropdown)</label>
+        <input type="text" id="branchCustomInput" placeholder="e.g. KM-TBR, Penang, KL01" autocomplete="off">
+      </div>
+
+      <div class="btn-stack">
+        <button type="button" id="enterBranchBtn" class="btn-primary">Open Branch Stock Take</button>
+        <button type="button" id="copyLinkBtn" class="btn-secondary">Copy Branch Link</button>
+      </div>
+
+      <div id="generatedLinkBox" class="link-preview-box" hidden>
+        <label for="generatedLinkInput">Dedicated Branch Link (tap to select)</label>
+        <input type="text" id="generatedLinkInput" readonly>
+      </div>
+    </section>
+
+    <!-- 2. Main Stock Take Workspace -->
+    <div id="workspaceSection" hidden>
+      <!-- Compact Round Selector -->
+      <section class="card" aria-label="Stock Take Round">
+        <div class="round-row">
+          <label for="roundSelect">Round</label>
+          <select id="roundSelect">
+            <option value="">-- Select Round --</option>
+            <option value="1">Round 1</option>
+            <option value="2">Round 2</option>
+            <option value="3">Round 3</option>
+            <option value="4">Round 4</option>
+            <option value="5">Round 5</option>
+            <option value="6">Round 6</option>
+            <option value="7">Round 7</option>
+            <option value="8">Round 8</option>
+            <option value="9">Round 9</option>
+            <option value="10">Round 10</option>
+            <option value="custom">Custom...</option>
+          </select>
+        </div>
+
+        <div id="roundCustomRow" class="round-custom-row" hidden>
+          <label for="roundCustomInput">Custom #:</label>
+          <input type="number" id="roundCustomInput" min="1" step="1" inputmode="numeric" placeholder="e.g. 11">
+        </div>
+
+        <div id="roundWarning" class="inline-alert" role="alert">
+          Please select a Round before scanning or submitting.
+        </div>
+      </section>
+
+      <!-- Unified Camera Scanner & Manual Entry -->
+      <section id="entryCard" class="card" aria-labelledby="entryTitle">
+        <div class="card-header">
+          <h2 id="entryTitle" class="card-title">Scan / Enter Item</h2>
+          <span class="badge-count">1D / 2D</span>
+        </div>
+
+        <form id="manualForm" novalidate>
+          <div class="field">
+            <label for="barcodeInput">Barcode</label>
+            <div class="barcode-row">
+              <input
+                type="text"
+                id="barcodeInput"
+                placeholder="Scan or enter barcode..."
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                enterkeyhint="next"
+              >
+              <button type="button" id="cameraToggleBtn" class="btn-camera-inline">&#128247; Scan</button>
+            </div>
+            <div id="readerWrapper" class="reader-container" hidden>
+              <div id="reader"></div>
+            </div>
+            <p id="cameraStatus" class="camera-status" aria-live="polite" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="qtyInput">Quantity</label>
+            <input
+              type="number"
+              id="qtyInput"
+              value=""
+              min="1"
+              step="1"
+              inputmode="numeric"
+              placeholder="Enter quantity..."
+              enterkeyhint="done"
+            >
+          </div>
+
+          <button type="submit" id="submitBtn" class="btn-primary">Submit Record</button>
+        </form>
+      </section>
+
+      <!-- Recent 10 Records (synced per branch from Google Sheets) -->
+      <section class="card" aria-labelledby="recentTitle">
+        <div class="card-header">
+          <h2 id="recentTitle" class="card-title">Recent Scans</h2>
+          <div class="header-meta">
+            <span id="recentCountBadge" class="badge-count">0 / 10</span>
+            <button type="button" id="refreshBtn" class="btn-refresh" aria-label="Refresh branch state">Refresh</button>
+          </div>
+        </div>
+        <ul id="recentList" class="recent-list" aria-live="polite">
+          <li class="recent-empty">Loading branch scans...</li>
+        </ul>
+      </section>
+    </div>
+  </main>
+
+  <footer class="app-footer">
+    <span>Syncs directly to Google Sheets &middot; Failed items can be retried below</span>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    /* =====================================================================
+     *  Configuration
+     * ===================================================================== */
+    const CONFIG = {
+      // Google Apps Script Web App URL (ends with /exec)
+      APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbyHl2OqPSZ462-j_ejz7UHyC27NCjywEWCoEJMaGwA17krd3ZF5JDj_AEl9fsFSPk-h/exec',
+
+      // Preset branches shown in the dropdown when no ?branch= param is present
+      PRESET_BRANCHES: [
+        'KM-BLS-WS',
+        'KM-CHG-SC_BNP',
+        'KM-CSL',
+        'KM-FQS',
+        'KM-HO',
+        'KM-IPH',
+        'KM-JIP-BNP',
+        'KM-KL',
+        'KM-LKW',
+        'KM-PUC',
+        'KM-PUC-SC',
+        'KM-SGP-SC',
+        'KM-SLY',
+        'KM-SMK/SMB',
+        'KM-TBR'
+      ],
+
+      // Cooldown between camera scans (ms) to prevent accidental double scans
+      SCAN_COOLDOWN_MS: 1500,
+
+      // Number of recent scan records to display
+      MAX_RECENT_LOGS: 10,
+
+      // Background auto-sync interval (ms) for shared branch Round & Recent Scans
+      SYNC_INTERVAL_MS: 15000
+    };
+
+    /* =====================================================================
+     *  App State
+     * ===================================================================== */
+    const PLACEHOLDER_URL = 'YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL';
+
+    const state = {
+      branch: '',
+      recentLogs: [],
+      html5QrCode: null,
+      isCameraRunning: false,
+      lastScanTimestamp: 0,
+      lastInputMethod: 'Manual',
+      audioCtx: null,
+      toastTimer: null,
+      isSyncing: false,
+      roundSaveTimer: null,
+      hasSyncedOnce: false
+    };
+
+    /* =====================================================================
+     *  DOM Elements
+     * ===================================================================== */
+    const el = {
+      branchBadge: document.getElementById('branchBadge'),
+      configBanner: document.getElementById('configBanner'),
+      branchSetupSection: document.getElementById('branchSetupSection'),
+      branchSelect: document.getElementById('branchSelect'),
+      branchCustomInput: document.getElementById('branchCustomInput'),
+      enterBranchBtn: document.getElementById('enterBranchBtn'),
+      copyLinkBtn: document.getElementById('copyLinkBtn'),
+      generatedLinkBox: document.getElementById('generatedLinkBox'),
+      generatedLinkInput: document.getElementById('generatedLinkInput'),
+
+      workspaceSection: document.getElementById('workspaceSection'),
+      roundSelect: document.getElementById('roundSelect'),
+      roundCustomRow: document.getElementById('roundCustomRow'),
+      roundCustomInput: document.getElementById('roundCustomInput'),
+      roundWarning: document.getElementById('roundWarning'),
+
+      entryCard: document.getElementById('entryCard'),
+      cameraToggleBtn: document.getElementById('cameraToggleBtn'),
+      readerWrapper: document.getElementById('readerWrapper'),
+      cameraStatus: document.getElementById('cameraStatus'),
+
+      manualForm: document.getElementById('manualForm'),
+      barcodeInput: document.getElementById('barcodeInput'),
+      qtyInput: document.getElementById('qtyInput'),
+      submitBtn: document.getElementById('submitBtn'),
+
+      recentCountBadge: document.getElementById('recentCountBadge'),
+      refreshBtn: document.getElementById('refreshBtn'),
+      recentList: document.getElementById('recentList'),
+      toast: document.getElementById('toast')
+    };
+
+    /* =====================================================================
+     *  Helpers
+     * ===================================================================== */
+    function isConfigured() {
+      const url = (CONFIG.APPS_SCRIPT_URL || '').trim();
+      return url.length > 0 && url !== PLACEHOLDER_URL && /^https?:\/\//i.test(url);
+    }
+
+    function showToast(message, type = 'info', duration = 2200) {
+      if (state.toastTimer) {
+        clearTimeout(state.toastTimer);
+      }
+      el.toast.textContent = message;
+      el.toast.className = 'toast show' + (type !== 'info' ? ' ' + type : '');
+      state.toastTimer = setTimeout(() => {
+        el.toast.className = 'toast';
+      }, duration);
+    }
+
+    function formatLocalTimestamp(date = new Date()) {
+      const pad = (n) => String(n).padStart(2, '0');
+      return (
+        date.getFullYear() + '-' +
+        pad(date.getMonth() + 1) + '-' +
+        pad(date.getDate()) + ' ' +
+        pad(date.getHours()) + ':' +
+        pad(date.getMinutes()) + ':' +
+        pad(date.getSeconds())
+      );
+    }
+
+    function flashCard(cardEl) {
+      cardEl.classList.remove('scan-flash');
+      void cardEl.offsetWidth;
+      cardEl.classList.add('scan-flash');
+    }
+
+    function ensureAudioContext() {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!state.audioCtx) {
+        state.audioCtx = new AudioCtx();
+      }
+      if (state.audioCtx.state === 'suspended') {
+        state.audioCtx.resume().catch(() => {});
+      }
+      return state.audioCtx;
+    }
+
+    function playTone(ctx, freq, startOffset, duration, volume = 0.2) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset);
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime + startOffset);
+      gain.gain.exponentialRampToValueAtTime(volume, ctx.currentTime + startOffset + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + startOffset);
+      osc.stop(ctx.currentTime + startOffset + duration + 0.02);
+    }
+
+    function playBeep(kind = 'success') {
+      try {
+        const ctx = ensureAudioContext();
+        if (!ctx) return;
+        if (kind === 'success') {
+          playTone(ctx, 1200, 0, 0.1, 0.22);
+        } else {
+          playTone(ctx, 300, 0, 0.11, 0.22);
+          playTone(ctx, 300, 0.15, 0.11, 0.22);
+        }
+      } catch (_) {}
+    }
+
+    function triggerVibrate(kind = 'success') {
+      if (typeof navigator.vibrate !== 'function') return;
+      try {
+        navigator.vibrate(kind === 'success' ? 100 : [80, 60, 80]);
+      } catch (_) {}
+    }
+
+    function focusBarcodeInput() {
+      if (state.isCameraRunning || !state.branch) return;
+      setTimeout(() => {
+        try {
+          el.barcodeInput.focus({ preventScroll: true });
+        } catch (_) {
+          el.barcodeInput.focus();
+        }
+      }, 60);
+    }
+
+    function getValidQty() {
+      const raw = el.qtyInput.value.trim();
+      if (!/^\d+$/.test(raw)) return null;
+      const parsed = parseInt(raw, 10);
+      return parsed >= 1 ? parsed : null;
+    }
+
+    function focusQtyInput() {
+      setTimeout(() => {
+        try {
+          el.qtyInput.focus({ preventScroll: false });
+          el.qtyInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch (_) {
+          el.qtyInput.focus();
+        }
+      }, 80);
+    }
+
+    /* =====================================================================
+     *  Branch Setup & Link Generator
+     * ===================================================================== */
+    function initBranchSetup() {
+      CONFIG.PRESET_BRANCHES.forEach((name) => {
+        const option = document.createElement('option');
+        option.value = name;
+        option.textContent = name;
+        el.branchSelect.appendChild(option);
+      });
+
+      const getSelectedBranch = () => {
+        const custom = el.branchCustomInput.value.trim();
+        return custom || el.branchSelect.value.trim();
+      };
+
+      const buildBranchUrl = (branchName) => {
+        return window.location.origin + window.location.pathname + '?branch=' + encodeURIComponent(branchName);
+      };
+
+      el.enterBranchBtn.addEventListener('click', () => {
+        const branchName = getSelectedBranch();
+        if (!branchName) {
+          showToast('Please select or enter a branch name', 'warning');
+          el.branchSelect.focus();
+          return;
+        }
+        window.location.href = buildBranchUrl(branchName);
+      });
+
+      el.copyLinkBtn.addEventListener('click', async () => {
+        const branchName = getSelectedBranch();
+        if (!branchName) {
+          showToast('Please select or enter a branch name', 'warning');
+          el.branchSelect.focus();
+          return;
+        }
+        const url = buildBranchUrl(branchName);
+        el.generatedLinkInput.value = url;
+        el.generatedLinkBox.hidden = false;
+
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(url);
+          } else {
+            el.generatedLinkInput.select();
+            document.execCommand('copy');
+          }
+          showToast('Branch link copied!', 'success');
+        } catch (_) {
+          el.generatedLinkInput.select();
+          showToast('Link generated — copy it manually', 'warning');
+        }
+      });
+
+      el.generatedLinkInput.addEventListener('click', () => {
+        el.generatedLinkInput.select();
+      });
+    }
+
+    /* =====================================================================
+     *  Round Selector (Synced per Branch in Google Sheets)
+     * ===================================================================== */
+    function getValidRound() {
+      const sel = el.roundSelect.value;
+      const raw = sel === 'custom' ? el.roundCustomInput.value.trim() : sel;
+      if (!/^\d+$/.test(raw)) return null;
+      const num = parseInt(raw, 10);
+      return num >= 1 ? String(num) : null;
+    }
+
+    function applyRoundValue(roundStr) {
+      const val = String(roundStr || '').trim();
+      if (!val || !/^\d+$/.test(val)) {
+        el.roundSelect.value = '';
+        el.roundCustomInput.value = '';
+        updateRoundUI();
+        return;
+      }
+
+      const num = parseInt(val, 10);
+      if (num >= 1 && num <= 10) {
+        el.roundSelect.value = String(num);
+        el.roundCustomInput.value = '';
+      } else if (num > 10) {
+        el.roundSelect.value = 'custom';
+        el.roundCustomInput.value = String(num);
+      }
+      updateRoundUI();
+    }
+
+    function updateRoundUI() {
+      const isCustom = el.roundSelect.value === 'custom';
+      el.roundCustomRow.hidden = !isCustom;
+
+      const round = getValidRound();
+      if (round) {
+        el.roundWarning.hidden = true;
+        el.submitBtn.disabled = false;
+      } else {
+        el.roundWarning.hidden = false;
+        el.submitBtn.disabled = true;
+      }
+    }
+
+    async function saveRoundToSheet(round) {
+      if (!isConfigured()) return;
+      try {
+        const res = await fetch(CONFIG.APPS_SCRIPT_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'text/plain;charset=utf-8'
+          },
+          body: JSON.stringify({
+            action: 'setRound',
+            branch: state.branch,
+            round: round
+          }),
+          redirect: 'follow'
+        });
+
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && data.status === 'ok') {
+          showToast('Round ' + round + ' saved for ' + state.branch, 'success', 1600);
+        } else {
+          showToast('Failed to save Round to Sheet', 'error', 2400);
+        }
+      } catch (_) {
+        showToast('Network error saving Round', 'error', 2400);
+      }
+    }
+
+    function initRoundControls() {
+      el.roundSelect.addEventListener('change', () => {
+        ensureAudioContext();
+        updateRoundUI();
+        if (el.roundSelect.value === 'custom') {
+          el.roundCustomInput.focus();
+          return;
+        }
+        const round = getValidRound();
+        if (round) {
+          saveRoundToSheet(round);
+          focusBarcodeInput();
+        }
+      });
+
+      el.roundCustomInput.addEventListener('input', () => {
+        updateRoundUI();
+        if (state.roundSaveTimer) {
+          clearTimeout(state.roundSaveTimer);
+        }
+        const round = getValidRound();
+        if (round) {
+          state.roundSaveTimer = setTimeout(() => {
+            saveRoundToSheet(round);
+          }, 500);
+        }
+      });
+
+      updateRoundUI();
+    }
+
+    /* =====================================================================
+     *  Branch State Sync (Round + Recent Scans from Google Sheets)
+     * ===================================================================== */
+    async function syncBranchState({ silent = false } = {}) {
+      if (!state.branch || !isConfigured() || state.isSyncing) return;
+
+      state.isSyncing = true;
+      if (el.refreshBtn) {
+        el.refreshBtn.disabled = true;
+        if (!silent) el.refreshBtn.textContent = '...';
+      }
+
+      try {
+        const url =
+          CONFIG.APPS_SCRIPT_URL +
+          '?action=state&branch=' +
+          encodeURIComponent(state.branch) +
+          '&_t=' +
+          Date.now();
+
+        const res = await fetch(url, {
+          method: 'GET',
+          redirect: 'follow'
+        });
+
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || data.status !== 'ok') {
+          if (!silent) {
+            showToast('Failed to refresh branch data', 'error', 2200);
+          }
+          return;
+        }
+
+        // Only update Round when user is not actively typing in the custom input
+        if (typeof data.round === 'string' && document.activeElement !== el.roundCustomInput) {
+          if (data.round !== '') {
+            applyRoundValue(data.round);
+          } else if (!state.hasSyncedOnce) {
+            applyRoundValue('');
+          }
+        }
+
+        if (Array.isArray(data.recentScans)) {
+          // Keep any local pending/failed items so nothing is lost during refresh
+          const unsentLocal = state.recentLogs.filter(
+            (item) => item.status === 'pending' || item.status === 'error'
+          );
+
+          const serverEntries = data.recentScans.map((row, idx) => ({
+            id: 'srv-' + idx + '-' + row.timestamp + '-' + row.barcode,
+            timestamp: String(row.timestamp || ''),
+            branch: String(row.branch || state.branch),
+            round: String(row.round || ''),
+            barcode: String(row.barcode || ''),
+            quantity: Number(row.quantity) || 1,
+            inputMethod: String(row.inputMethod || 'Manual'),
+            status: 'success',
+            errorMessage: ''
+          }));
+
+          state.recentLogs = unsentLocal.concat(serverEntries).slice(0, CONFIG.MAX_RECENT_LOGS);
+          renderRecentLogs();
+        }
+
+        state.hasSyncedOnce = true;
+        if (!silent) {
+          showToast('Synced with Google Sheets', 'success', 1400);
+        }
+      } catch (_) {
+        if (!silent) {
+          showToast('Network error syncing branch data', 'error', 2200);
+        }
+      } finally {
+        state.isSyncing = false;
+        if (el.refreshBtn) {
+          el.refreshBtn.disabled = false;
+          el.refreshBtn.textContent = 'Refresh';
+        }
+      }
+    }
+
+    /* =====================================================================
+     *  Recent Logs Rendering
+     * ===================================================================== */
+    function renderRecentLogs() {
+      el.recentCountBadge.textContent = state.recentLogs.length + ' / ' + CONFIG.MAX_RECENT_LOGS;
+      el.recentList.innerHTML = '';
+
+      if (state.recentLogs.length === 0) {
+        const empty = document.createElement('li');
+        empty.className = 'recent-empty';
+        empty.textContent = 'No scans yet';
+        el.recentList.appendChild(empty);
+        return;
+      }
+
+      state.recentLogs.forEach((entry) => {
+        const li = document.createElement('li');
+        li.className = 'log-item status-' + entry.status;
+
+        const main = document.createElement('div');
+        main.className = 'log-main';
+
+        const top = document.createElement('div');
+        top.className = 'log-top';
+
+        const barcodeSpan = document.createElement('span');
+        barcodeSpan.className = 'log-barcode';
+        barcodeSpan.textContent = entry.barcode;
+
+        const qtySpan = document.createElement('span');
+        qtySpan.className = 'log-qty';
+        qtySpan.textContent = 'x ' + entry.quantity;
+
+        top.appendChild(barcodeSpan);
+        top.appendChild(qtySpan);
+
+        const meta = document.createElement('div');
+        meta.className = 'log-meta';
+        meta.textContent =
+          'R' + entry.round + ' · ' + entry.inputMethod + ' · ' + entry.timestamp;
+
+        main.appendChild(top);
+        main.appendChild(meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'log-actions';
+
+        const pill = document.createElement('span');
+        pill.className = 'status-pill ' + entry.status;
+        if (entry.status === 'pending') {
+          pill.textContent = 'Uploading...';
+        } else if (entry.status === 'success') {
+          pill.textContent = 'Saved';
+        } else {
+          pill.textContent = 'Failed';
+          if (entry.errorMessage) {
+            pill.title = entry.errorMessage;
+          }
+        }
+        actions.appendChild(pill);
+
+        if (entry.status === 'error') {
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button';
+          retryBtn.className = 'btn-retry';
+          retryBtn.textContent = 'Retry';
+          retryBtn.addEventListener('click', () => retryEntry(entry.id));
+          actions.appendChild(retryBtn);
+        }
+
+        li.appendChild(main);
+        li.appendChild(actions);
+        el.recentList.appendChild(li);
+      });
+    }
+
+    /* =====================================================================
+     *  Submit to Google Sheets (CORS-safe text/plain JSON)
+     * ===================================================================== */
+    async function sendPayloadToSheet(entry) {
+      if (!isConfigured()) {
+        entry.status = 'error';
+        entry.errorMessage = 'APPS_SCRIPT_URL not configured';
+        renderRecentLogs();
+        showToast('Please configure APPS_SCRIPT_URL in index.html', 'error', 3000);
+        return;
+      }
+
+      const payload = {
+        action: 'addScan',
+        timestamp: entry.timestamp,
+        branch: entry.branch,
+        round: entry.round,
+        barcode: String(entry.barcode),
+        quantity: Number(entry.quantity),
+        inputMethod: entry.inputMethod
+      };
+
+      try {
+        const res = await fetch(CONFIG.APPS_SCRIPT_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'text/plain;charset=utf-8'
+          },
+          body: JSON.stringify(payload),
+          redirect: 'follow'
+        });
+
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && data.status === 'ok') {
+          entry.status = 'success';
+          entry.errorMessage = '';
+          renderRecentLogs();
+          syncBranchState({ silent: true });
+          return;
+        } else {
+          entry.status = 'error';
+          entry.errorMessage = (data && data.message) ? data.message : ('HTTP ' + res.status);
+          showToast('Upload failed: ' + entry.errorMessage, 'error', 2800);
+        }
+      } catch (err) {
+        entry.status = 'error';
+        entry.errorMessage = err && err.message ? err.message : 'Network error';
+        showToast('Network error — tap Retry on the failed item', 'error', 2800);
+      }
+
+      renderRecentLogs();
+    }
+
+    function submitRecord({ barcode, quantity, inputMethod }) {
+      const round = getValidRound();
+      if (!round) {
+        playBeep('error');
+        triggerVibrate('error');
+        showToast('Please select a Round first', 'warning');
+        el.roundSelect.focus();
+        return false;
+      }
+
+      const entry = {
+        id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7),
+        timestamp: formatLocalTimestamp(new Date()),
+        branch: state.branch,
+        round: round,
+        barcode: String(barcode).trim(),
+        quantity: Number(quantity) || 1,
+        inputMethod: inputMethod,
+        status: 'pending',
+        errorMessage: ''
+      };
+
+      state.recentLogs.unshift(entry);
+      if (state.recentLogs.length > CONFIG.MAX_RECENT_LOGS) {
+        state.recentLogs = state.recentLogs.slice(0, CONFIG.MAX_RECENT_LOGS);
+      }
+      renderRecentLogs();
+
+      sendPayloadToSheet(entry);
+      return true;
+    }
+
+    function retryEntry(id) {
+      const entry = state.recentLogs.find((item) => item.id === id);
+      if (!entry || entry.status === 'pending') return;
+      entry.status = 'pending';
+      entry.errorMessage = '';
+      renderRecentLogs();
+      sendPayloadToSheet(entry);
+    }
+
+    /* =====================================================================
+     *  Camera Scanner (html5-qrcode) with iOS Safari Fallback
+     * ===================================================================== */
+    function getSupportedFormats() {
+      if (typeof Html5QrcodeSupportedFormats === 'undefined') return undefined;
+      const f = Html5QrcodeSupportedFormats;
+      return [
+        f.QR_CODE,
+        f.DATA_MATRIX,
+        f.AZTEC,
+        f.PDF_417,
+        f.EAN_13,
+        f.EAN_8,
+        f.UPC_A,
+        f.UPC_E,
+        f.CODE_128,
+        f.CODE_39,
+        f.CODE_93,
+        f.CODABAR,
+        f.ITF
+      ].filter((item) => item !== undefined);
+    }
+
+    function getScanConfig() {
+      return {
+        fps: 10,
+        qrbox: (viewfinderWidth, viewfinderHeight) => {
+          const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+          const boxWidth = Math.max(180, Math.min(300, Math.floor(viewfinderWidth * 0.78)));
+          const boxHeight = Math.max(120, Math.min(200, Math.floor(minEdge * 0.6)));
+          return { width: boxWidth, height: boxHeight };
+        }
+      };
+    }
+
+    function setCameraStatus(text, tone = '') {
+      el.cameraStatus.textContent = text;
+      el.cameraStatus.className = 'camera-status' + (tone ? ' ' + tone : '');
+      el.cameraStatus.hidden = !text;
+    }
+
+    function formatCameraError(err) {
+      const raw = err && err.message ? String(err.message) : String(err);
+
+      if (/NotAllowedError|Permission denied|permission/i.test(raw)) {
+        return 'Camera permission denied. On iPhone Safari: tap the left icon in the address bar -> Website Settings -> Camera -> Allow (or Settings -> Safari -> Camera -> Allow), then refresh and try again.';
+      }
+      if (/NotFoundError|Requested device not found/i.test(raw)) {
+        return 'No camera device found on this device. Please use Scanner Gun or Manual Entry.';
+      }
+      if (/NotReadableError|Could not start video source/i.test(raw)) {
+        return 'Camera is currently in use by another app. Close other apps using the camera and try again.';
+      }
+      return 'Unable to start camera: ' + raw;
+    }
+
+    async function startCamera() {
+      ensureAudioContext();
+
+      if (!window.isSecureContext) {
+        setCameraStatus('Camera requires HTTPS. Open this page via its HTTPS URL (GitHub Pages / Cloudflare Pages).', 'error');
+        showToast('HTTPS required for camera access', 'error', 3000);
+        return;
+      }
+
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+        setCameraStatus('Camera API is not available in this browser. Open the link directly in Safari or Chrome.', 'error');
+        showToast('Camera unavailable in this browser', 'error', 3000);
+        return;
+      }
+
+      if (typeof Html5Qrcode === 'undefined') {
+        setCameraStatus('Failed to load scanner library (html5-qrcode). Check your internet connection and refresh.', 'error');
+        showToast('Scanner library failed to load', 'error', 3000);
+        return;
+      }
+
+      el.cameraToggleBtn.disabled = true;
+      setCameraStatus('Starting rear camera...');
+
+      try {
+        const formatsToSupport = getSupportedFormats();
+        state.html5QrCode = new Html5Qrcode(
+          'reader',
+          formatsToSupport ? { formatsToSupport, verbose: false } : { verbose: false }
+        );
+
+        el.readerWrapper.hidden = false;
+
+        try {
+          await state.html5QrCode.start(
+            { facingMode: 'environment' },
+            getScanConfig(),
+            onCameraScanSuccess,
+            () => {}
+          );
+        } catch (firstErr) {
+          const msg = String(firstErr);
+          if (/NotAllowedError|Permission denied|permission/i.test(msg)) {
+            throw firstErr;
+          }
+          // Fallback: enumerate cameras and select rear (or first) camera ID
+          const cameras = await Html5Qrcode.getCameras();
+          if (!cameras || cameras.length === 0) {
+            throw firstErr;
+          }
+          const rear = cameras.find((c) => /back|rear|environment/i.test(c.label)) || cameras[cameras.length - 1];
+          await state.html5QrCode.start(
+            rear.id,
+            getScanConfig(),
+            onCameraScanSuccess,
+            () => {}
+          );
+        }
+
+        state.isCameraRunning = true;
+        el.cameraToggleBtn.textContent = '\u23F9 Stop';
+        el.cameraToggleBtn.classList.add('active');
+        setCameraStatus('Camera active. Point at any barcode.', 'success');
+      } catch (err) {
+        if (state.html5QrCode) {
+          try {
+            state.html5QrCode.clear();
+          } catch (_) {}
+          state.html5QrCode = null;
+        }
+        el.readerWrapper.hidden = true;
+        setCameraStatus(formatCameraError(err), 'error');
+        showToast('Unable to start camera', 'error');
+      } finally {
+        el.cameraToggleBtn.disabled = false;
+      }
+    }
+
+    async function stopCamera({ focusBarcode = false } = {}) {
+      if (!state.html5QrCode || !state.isCameraRunning) return;
+      el.cameraToggleBtn.disabled = true;
+      try {
+        await state.html5QrCode.stop();
+        await state.html5QrCode.clear();
+      } catch (_) {
+        // Ignore stop errors
+      } finally {
+        state.html5QrCode = null;
+        state.isCameraRunning = false;
+        el.readerWrapper.hidden = true;
+        el.cameraToggleBtn.innerHTML = '&#128247; Scan';
+        el.cameraToggleBtn.classList.remove('active');
+        el.cameraToggleBtn.disabled = false;
+        setCameraStatus('');
+        if (focusBarcode) {
+          focusBarcodeInput();
+        }
+      }
+    }
+
+    async function onCameraScanSuccess(decodedText) {
+      const now = Date.now();
+      if (now - state.lastScanTimestamp < CONFIG.SCAN_COOLDOWN_MS) {
+        return;
+      }
+
+      const code = String(decodedText || '').trim();
+      if (!code) return;
+
+      if (!getValidRound()) {
+        state.lastScanTimestamp = now;
+        playBeep('error');
+        triggerVibrate('error');
+        showToast('Please select a Round before scanning!', 'warning', 2500);
+        return;
+      }
+
+      state.lastScanTimestamp = now;
+      playBeep('success');
+      triggerVibrate('success');
+      flashCard(el.entryCard);
+
+      el.barcodeInput.value = code;
+      el.qtyInput.value = '';
+      state.lastInputMethod = 'Camera';
+
+      await stopCamera({ focusBarcode: false });
+      focusQtyInput();
+      showToast('Scanned ' + code + ' — enter quantity', 'success', 2000);
+    }
+
+    function initCameraControls() {
+      el.cameraToggleBtn.addEventListener('click', () => {
+        if (state.isCameraRunning) {
+          stopCamera({ focusBarcode: true });
+        } else {
+          startCamera();
+        }
+      });
+
+      window.addEventListener('pagehide', () => {
+        if (state.isCameraRunning && state.html5QrCode) {
+          state.html5QrCode.stop().catch(() => {});
+        }
+      });
+    }
+
+    /* =====================================================================
+     *  Scanner Gun & Manual Input
+     * ===================================================================== */
+    function initManualControls() {
+      el.barcodeInput.addEventListener('input', () => {
+        state.lastInputMethod = 'Manual';
+      });
+
+      // Barcode gun / Enter key on Barcode input moves straight to Quantity
+      el.barcodeInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && el.qtyInput.value.trim() === '') {
+          e.preventDefault();
+          const code = el.barcodeInput.value.trim();
+          if (!code) {
+            playBeep('error');
+            triggerVibrate('error');
+            showToast('Please scan or enter a barcode', 'warning');
+            return;
+          }
+          playBeep('success');
+          triggerVibrate('success');
+          flashCard(el.entryCard);
+          focusQtyInput();
+        }
+      });
+
+      el.manualForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        ensureAudioContext();
+
+        const round = getValidRound();
+        if (!round) {
+          playBeep('error');
+          triggerVibrate('error');
+          showToast('Please select a Round first', 'warning');
+          el.roundSelect.focus();
+          return;
+        }
+
+        const barcode = el.barcodeInput.value.trim();
+        if (!barcode) {
+          playBeep('error');
+          triggerVibrate('error');
+          showToast('Please scan or enter a barcode', 'warning');
+          focusBarcodeInput();
+          return;
+        }
+
+        const qty = getValidQty();
+        if (qty === null) {
+          playBeep('error');
+          triggerVibrate('error');
+          showToast('Please enter quantity', 'warning');
+          focusQtyInput();
+          return;
+        }
+
+        playBeep('success');
+        triggerVibrate('success');
+        flashCard(el.entryCard);
+
+        submitRecord({
+          barcode: barcode,
+          quantity: qty,
+          inputMethod: state.lastInputMethod
+        });
+
+        el.barcodeInput.value = '';
+        el.qtyInput.value = '';
+        state.lastInputMethod = 'Manual';
+        focusBarcodeInput();
+      });
+    }
+
+    /* =====================================================================
+     *  Initialize
+     * ===================================================================== */
+    function init() {
+      if (!isConfigured()) {
+        el.configBanner.hidden = false;
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const branch = (params.get('branch') || '').trim();
+
+      if (!branch) {
+        el.branchBadge.textContent = 'No Branch';
+        el.branchBadge.classList.add('unset');
+        el.branchSetupSection.hidden = false;
+        el.workspaceSection.hidden = true;
+        initBranchSetup();
+        return;
+      }
+
+      state.branch = branch;
+      el.branchBadge.textContent = branch + ' \uD83D\uDD12';
+      el.branchBadge.classList.remove('unset');
+      el.branchSetupSection.hidden = true;
+      el.workspaceSection.hidden = false;
+
+      initRoundControls();
+      initCameraControls();
+      initManualControls();
+
+      el.refreshBtn.addEventListener('click', () => {
+        syncBranchState({ silent: false });
+      });
+
+      // Pull shared Round & Recent Scans for this branch from Google Sheets
+      syncBranchState({ silent: true }).then(() => {
+        if (getValidRound()) {
+          focusBarcodeInput();
+        }
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          syncBranchState({ silent: true });
+        }
+      });
+
+      setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          syncBranchState({ silent: true });
+        }
+      }, CONFIG.SYNC_INTERVAL_MS);
+    }
+
+    init();
+  </script>
+</body>
+</html>

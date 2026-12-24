@@ -452,7 +452,7 @@
 
     #cameraVideo {
       width: 100%;
-      max-height: 320px;
+      height: 240px;
       object-fit: cover;
       display: block;
     }
@@ -467,8 +467,8 @@
     }
 
     .scan-guide-box {
-      width: 86%;
-      height: 48%;
+      width: 92%;
+      height: 44%;
       border: 2px solid rgba(52, 211, 153, 0.85);
       border-radius: var(--radius-md);
       box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.25);
@@ -495,6 +495,13 @@
       display: flex;
       align-items: center;
       gap: 0.4rem;
+    }
+
+    .btn-keep-cam {
+      position: absolute;
+      top: 0.5rem;
+      left: 0.5rem;
+      z-index: 2;
     }
 
     .btn-torch {
@@ -770,6 +777,10 @@
       .btn-stack {
         flex-direction: row;
       }
+
+      #cameraVideo {
+        height: 300px;
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -887,12 +898,13 @@
               <div id="nativeScannerView" class="native-scanner-view" hidden>
                 <video id="cameraVideo" playsinline autoplay muted></video>
                 <div class="scan-guide" aria-hidden="true">
-                  <div class="scan-guide-box">
+                  <div id="scanGuideBox" class="scan-guide-box">
                     <div class="scan-guide-line"></div>
                   </div>
                 </div>
+                <button type="button" id="keepCamBtn" class="btn-torch btn-keep-cam" aria-pressed="false" aria-label="Keep camera warm between scans">Keep Cam</button>
                 <div class="scanner-overlay-actions">
-                  <button type="button" id="zoomBtn" class="btn-torch" hidden aria-label="Toggle 2x zoom">2x</button>
+                  <button type="button" id="zoomBtn" class="btn-torch" hidden aria-label="Cycle camera zoom">1x</button>
                   <button type="button" id="torchBtn" class="btn-torch" hidden aria-label="Toggle flashlight">Flash</button>
                 </div>
               </div>
@@ -996,7 +1008,10 @@
       ],
 
       // Cooldown between camera scans (ms) to prevent accidental double scans
-      SCAN_COOLDOWN_MS: 1500,
+      SCAN_COOLDOWN_MS: 1200,
+
+      // Auto-release timeout (ms) when Keep Cam warm standby is idle
+      WARM_CAMERA_IDLE_MS: 90000,
 
       // Number of recent scan records to display
       MAX_RECENT_LOGS: 10,
@@ -1018,14 +1033,22 @@
       mediaStream: null,
       barcodeDetector: null,
       detectorPromise: null,
+      wasmWarmupPromise: null,
       engineName: '',
+      nativeVideoDetectSupported: true,
       lastStatusUpdate: 0,
+      rvfcId: null,
       scanLoopTimer: null,
+      isDecoding: false,
+      lastVideoTime: -1,
       scanCanvas: null,
+      scanCtx: null,
+      keepCameraWarm: false,
+      isCameraWarmStandby: false,
+      warmIdleTimer: null,
       torchOn: false,
-      zoomOn: false,
-      zoomMin: 1,
-      zoomTarget: 2,
+      zoomLevels: [1],
+      zoomIndex: 0,
       isCameraRunning: false,
       lastScanTimestamp: 0,
       lastInputMethod: 'Manual',
@@ -1061,6 +1084,8 @@
       readerWrapper: document.getElementById('readerWrapper'),
       nativeScannerView: document.getElementById('nativeScannerView'),
       cameraVideo: document.getElementById('cameraVideo'),
+      scanGuideBox: document.getElementById('scanGuideBox'),
+      keepCamBtn: document.getElementById('keepCamBtn'),
       zoomBtn: document.getElementById('zoomBtn'),
       torchBtn: document.getElementById('torchBtn'),
       cameraStatus: document.getElementById('cameraStatus'),
@@ -1649,7 +1674,7 @@
         return new DetectorClass({ formats });
       } catch (_) {
         try {
-          return new DetectorClass();
+          return new DetectorClass({ formats: DETECTOR_FORMATS });
         } catch (__) {
           return null;
         }
@@ -1704,15 +1729,155 @@
     }
 
     function preloadBarcodeDetector() {
-      getBarcodeDetector().then((detector) => {
+      state.wasmWarmupPromise = getBarcodeDetector().then(async (detector) => {
         if (!detector) return;
-        try {
-          const tiny = document.createElement('canvas');
-          tiny.width = 16;
-          tiny.height = 16;
-          detector.detect(tiny).catch(() => {});
-        } catch (_) {}
+        if (state.engineName === 'WASM') {
+          try {
+            const tiny = document.createElement('canvas');
+            tiny.width = 16;
+            tiny.height = 16;
+            await detector.detect(tiny);
+          } catch (_) {}
+        }
       }).catch(() => {});
+      return state.wasmWarmupPromise;
+    }
+
+    function computeVisibleGuideCrop(video, guideBox) {
+      const vw = video ? video.videoWidth : 0;
+      const vh = video ? video.videoHeight : 0;
+      if (!Number.isFinite(vw) || !Number.isFinite(vh) || vw <= 0 || vh <= 0) {
+        return null;
+      }
+
+      const vRect = video.getBoundingClientRect();
+      const gRect = guideBox ? guideBox.getBoundingClientRect() : null;
+
+      let sx;
+      let sy;
+      let sw;
+      let sh;
+
+      if (
+        !gRect ||
+        !(vRect.width > 0 && vRect.height > 0 && gRect.width > 0 && gRect.height > 0)
+      ) {
+        sw = vw * 0.92;
+        sh = vh * 0.44;
+        sx = (vw - sw) / 2;
+        sy = (vh - sh) / 2;
+      } else {
+        const scale = Math.max(vRect.width / vw, vRect.height / vh);
+        const offsetX = (vw * scale - vRect.width) / 2;
+        const offsetY = (vh * scale - vRect.height) / 2;
+
+        const left = gRect.left - vRect.left;
+        const top = gRect.top - vRect.top;
+
+        sx = (left + offsetX) / scale;
+        sy = (top + offsetY) / scale;
+        sw = gRect.width / scale;
+        sh = gRect.height / scale;
+      }
+
+      if (
+        !Number.isFinite(sx) || !Number.isFinite(sy) ||
+        !Number.isFinite(sw) || !Number.isFinite(sh) ||
+        sw <= 0 || sh <= 0
+      ) {
+        sw = vw * 0.92;
+        sh = vh * 0.44;
+        sx = (vw - sw) / 2;
+        sy = (vh - sh) / 2;
+      }
+
+      // Add quiet-zone padding (~6% each side horizontally, ~12% vertically)
+      const padX = sw * 0.06;
+      const padY = sh * 0.12;
+      let x1 = sx - padX;
+      let y1 = sy - padY;
+      let x2 = sx + sw + padX;
+      let y2 = sy + sh + padY;
+
+      x1 = Math.max(0, Math.min(vw - 1, Math.floor(x1)));
+      y1 = Math.max(0, Math.min(vh - 1, Math.floor(y1)));
+      x2 = Math.max(x1 + 1, Math.min(vw, Math.ceil(x2)));
+      y2 = Math.max(y1 + 1, Math.min(vh, Math.ceil(y2)));
+
+      return {
+        sx: x1,
+        sy: y1,
+        sw: Math.max(1, x2 - x1),
+        sh: Math.max(1, y2 - y1)
+      };
+    }
+
+    function pickBarcodeInCrop(barcodes, crop) {
+      if (!Array.isArray(barcodes) || barcodes.length === 0) {
+        return { hit: null, outsideCount: 0 };
+      }
+
+      const valid = barcodes.filter((b) => b && b.rawValue && String(b.rawValue).trim());
+      if (valid.length === 0) {
+        return { hit: null, outsideCount: 0 };
+      }
+
+      if (!crop) {
+        return { hit: String(valid[0].rawValue).trim(), outsideCount: 0 };
+      }
+
+      const centerX = crop.sx + crop.sw / 2;
+      const centerY = crop.sy + crop.sh / 2;
+      let best = null;
+      let bestDistSq = Infinity;
+      let outsideCount = 0;
+
+      for (const b of valid) {
+        const box = b.boundingBox;
+        if (
+          box &&
+          Number.isFinite(box.x) && Number.isFinite(box.y) &&
+          Number.isFinite(box.width) && Number.isFinite(box.height)
+        ) {
+          const bx = box.x + box.width / 2;
+          const by = box.y + box.height / 2;
+          const inCrop =
+            bx >= crop.sx && bx <= crop.sx + crop.sw &&
+            by >= crop.sy && by <= crop.sy + crop.sh;
+          if (!inCrop) {
+            outsideCount += 1;
+            continue;
+          }
+          const dx = bx - centerX;
+          const dy = by - centerY;
+          const distSq = dx * dx + dy * dy;
+          if (distSq < bestDistSq) {
+            bestDistSq = distSq;
+            best = b;
+          }
+        } else if (!best) {
+          best = b;
+          bestDistSq = Infinity;
+        }
+      }
+
+      return {
+        hit: best ? String(best.rawValue).trim() : null,
+        outsideCount: outsideCount
+      };
+    }
+
+    function cancelScheduledFrame() {
+      if (state.rvfcId !== null && typeof el.cameraVideo.cancelVideoFrameCallback === 'function') {
+        try {
+          el.cameraVideo.cancelVideoFrameCallback(state.rvfcId);
+        } catch (_) {}
+        state.rvfcId = null;
+      }
+      if (state.scanLoopTimer) {
+        clearTimeout(state.scanLoopTimer);
+        state.scanLoopTimer = null;
+      }
     }
 
     async function openHdCameraStream() {
@@ -1759,38 +1924,64 @@
 
       el.zoomBtn.hidden = true;
       el.zoomBtn.classList.remove('active');
-      el.zoomBtn.textContent = '2x';
-      state.zoomOn = false;
+      el.zoomBtn.textContent = '1x';
+      state.zoomLevels = [1];
+      state.zoomIndex = 0;
 
       const track = stream.getVideoTracks()[0];
       if (!track || typeof track.getCapabilities !== 'function') return;
 
       try {
         const caps = track.getCapabilities();
+        const advanced = [];
         if (caps && Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
-          track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+          advanced.push({ focusMode: 'continuous' });
+        }
+        if (caps && Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
+          advanced.push({ exposureMode: 'continuous' });
+        }
+        if (caps && Array.isArray(caps.whiteBalanceMode) && caps.whiteBalanceMode.includes('continuous')) {
+          advanced.push({ whiteBalanceMode: 'continuous' });
+        }
+        if (advanced.length > 0) {
+          track.applyConstraints({ advanced }).catch(() => {});
         }
         if (caps && caps.torch) {
           el.torchBtn.hidden = false;
         }
         if (caps && caps.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max >= 1.5) {
-          state.zoomMin = typeof caps.zoom.min === 'number' ? caps.zoom.min : 1;
-          state.zoomTarget = Math.min(2, caps.zoom.max);
-          el.zoomBtn.hidden = false;
+          const min = typeof caps.zoom.min === 'number' ? caps.zoom.min : 1;
+          const max = caps.zoom.max;
+          const candidates = [1, 1.5, 2];
+          const levels = [];
+          candidates.forEach((z) => {
+            const clamped = Math.max(min, Math.min(max, z));
+            const rounded = Math.round(clamped * 10) / 10;
+            if (levels.indexOf(rounded) === -1) {
+              levels.push(rounded);
+            }
+          });
+          if (levels.length > 1) {
+            state.zoomLevels = levels;
+            state.zoomIndex = 0;
+            el.zoomBtn.textContent = levels[0] + 'x';
+            el.zoomBtn.hidden = false;
+          }
         }
       } catch (_) {}
     }
 
     async function toggleZoom() {
-      if (!state.mediaStream) return;
+      if (!state.mediaStream || state.zoomLevels.length <= 1) return;
       const track = state.mediaStream.getVideoTracks()[0];
       if (!track) return;
-      const next = !state.zoomOn;
+      const nextIndex = (state.zoomIndex + 1) % state.zoomLevels.length;
+      const nextZoom = state.zoomLevels[nextIndex];
       try {
-        await track.applyConstraints({ advanced: [{ zoom: next ? state.zoomTarget : state.zoomMin }] });
-        state.zoomOn = next;
-        el.zoomBtn.classList.toggle('active', next);
-        el.zoomBtn.textContent = next ? '1x' : '2x';
+        await track.applyConstraints({ advanced: [{ zoom: nextZoom }] });
+        state.zoomIndex = nextIndex;
+        el.zoomBtn.classList.toggle('active', nextIndex > 0);
+        el.zoomBtn.textContent = nextZoom + 'x';
       } catch (_) {
         showToast('Zoom unavailable', 'warning', 1600);
       }
@@ -1811,84 +2002,164 @@
       }
     }
 
-    function scheduleNextDetect() {
-      if (!state.isCameraRunning || state.cameraMode !== 'native') return;
-      state.scanLoopTimer = setTimeout(async () => {
-        if (!state.isCameraRunning || state.cameraMode !== 'native') return;
+    async function runDecodeFrame(isRvfc) {
+      if (!state.isCameraRunning || state.cameraMode !== 'native' || state.isDecoding) return;
 
-        const video = el.cameraVideo;
-        if (video.readyState >= 2 && video.videoWidth > 0 && state.barcodeDetector) {
+      const video = el.cameraVideo;
+      if (video.readyState < 2 || video.videoWidth <= 0 || !state.barcodeDetector) {
+        scheduleNextDetect();
+        return;
+      }
+
+      if (!isRvfc && video.currentTime === state.lastVideoTime) {
+        scheduleNextDetect();
+        return;
+      }
+      state.lastVideoTime = video.currentTime;
+      state.isDecoding = true;
+
+      try {
+        const crop = computeVisibleGuideCrop(video, el.scanGuideBox);
+        const useNativeZeroCopy = state.engineName === 'Native' && state.nativeVideoDetectSupported;
+
+        if (useNativeZeroCopy) {
+          const t0 = performance.now();
+          let barcodes;
           try {
-            const vw = video.videoWidth;
-            const vh = video.videoHeight;
-            const cropW = Math.round(vw * 0.90);
-            const cropH = Math.round(vh * 0.72);
-            const cropX = Math.round((vw - cropW) / 2);
-            const cropY = Math.round((vh - cropH) / 2);
-            const maxDim = Math.max(cropW, cropH);
-            const scale = maxDim > 1024 ? (1024 / maxDim) : 1;
-            const targetW = Math.round(cropW * scale);
-            const targetH = Math.round(cropH * scale);
-
-            if (!state.scanCanvas) {
-              state.scanCanvas = document.createElement('canvas');
-            }
-            if (state.scanCanvas.width !== targetW || state.scanCanvas.height !== targetH) {
-              state.scanCanvas.width = targetW;
-              state.scanCanvas.height = targetH;
-            }
-            state.scanCanvas.getContext('2d', { willReadFrequently: true }).drawImage(
-              video,
-              cropX, cropY, cropW, cropH,
-              0, 0, targetW, targetH
-            );
-
-            const t0 = performance.now();
-            const barcodes = await state.barcodeDetector.detect(state.scanCanvas);
-            const elapsed = Math.round(performance.now() - t0);
-
-            if (Array.isArray(barcodes) && barcodes.length > 0) {
-              const hit = barcodes.find((b) => b && b.rawValue && String(b.rawValue).trim());
-              if (hit) {
-                onCameraScanSuccess(String(hit.rawValue).trim());
-                return;
-              }
-            }
-
-            const now = Date.now();
-            if (now - state.lastStatusUpdate >= 400) {
-              state.lastStatusUpdate = now;
-              setCameraStatus(
-                (state.engineName || 'HD') +
-                ' \u00B7 ' + targetW + 'x' + targetH +
-                ' \u00B7 ' + elapsed + 'ms \u00B7 Hold ~20cm away',
-                'success'
-              );
-            }
-          } catch (err) {
-            // Runtime fallback: if Android Native BarcodeDetector fails mid-scan, switch seamlessly to WASM
-            if (state.engineName === 'Native') {
+            barcodes = await state.barcodeDetector.detect(video);
+          } catch (nativeErr) {
+            if (!state.isCameraRunning || state.cameraMode !== 'native') return;
+            const errMsg = String(nativeErr && nativeErr.message ? nativeErr.message : nativeErr);
+            if (/unavailable|not supported|service/i.test(errMsg)) {
               const wasmDetector = await createWasmDetector();
+              if (!state.isCameraRunning || state.cameraMode !== 'native') return;
               if (wasmDetector) {
                 state.barcodeDetector = wasmDetector;
                 state.engineName = 'WASM';
                 state.lastStatusUpdate = 0;
                 setCameraStatus('Switched to WASM scanner \u00B7 Hold ~20cm away', 'success');
-                scheduleNextDetect();
                 return;
               }
             }
+            // Fall back to Canvas ROI cropping on the next frame
+            state.nativeVideoDetectSupported = false;
+            return;
+          }
 
-            const now = Date.now();
-            if (now - state.lastStatusUpdate >= 800) {
-              state.lastStatusUpdate = now;
-              setCameraStatus('Scan frame error: ' + (err && err.message ? err.message : String(err)), 'error');
+          if (!state.isCameraRunning || state.cameraMode !== 'native') return;
+          const elapsed = Math.round(performance.now() - t0);
+          const { hit, outsideCount } = pickBarcodeInCrop(barcodes, crop);
+
+          if (hit) {
+            onCameraScanSuccess(hit);
+            return;
+          }
+
+          const now = Date.now();
+          if (now - state.lastStatusUpdate >= 400) {
+            state.lastStatusUpdate = now;
+            if (outsideCount > 0) {
+              setCameraStatus('Center barcode in box', 'success');
+            } else {
+              setCameraStatus(
+                'Native \u00B7 ' + video.videoWidth + 'x' + video.videoHeight +
+                ' 0-copy \u00B7 ' + elapsed + 'ms',
+                'success'
+              );
             }
+          }
+          return;
+        }
+
+        // WASM / Canvas ROI path: preserve full horizontal sharpness on portrait video
+        if (!crop) return;
+        const scale = crop.sw > 1280 ? (1280 / crop.sw) : 1;
+        const targetW = Math.max(1, Math.round(crop.sw * scale));
+        const targetH = Math.max(1, Math.round(crop.sh * scale));
+
+        if (!state.scanCanvas) {
+          state.scanCanvas = document.createElement('canvas');
+          state.scanCtx = state.scanCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+        }
+        if (!state.scanCtx) {
+          state.scanCtx = state.scanCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+        }
+        if (state.scanCanvas.width !== targetW || state.scanCanvas.height !== targetH) {
+          state.scanCanvas.width = targetW;
+          state.scanCanvas.height = targetH;
+        }
+        state.scanCtx.drawImage(
+          video,
+          crop.sx, crop.sy, crop.sw, crop.sh,
+          0, 0, targetW, targetH
+        );
+
+        const t0 = performance.now();
+        const barcodes = await state.barcodeDetector.detect(state.scanCanvas);
+        if (!state.isCameraRunning || state.cameraMode !== 'native') return;
+        const elapsed = Math.round(performance.now() - t0);
+
+        if (Array.isArray(barcodes) && barcodes.length > 0) {
+          const hit = barcodes.find((b) => b && b.rawValue && String(b.rawValue).trim());
+          if (hit) {
+            onCameraScanSuccess(String(hit.rawValue).trim());
+            return;
           }
         }
 
-        scheduleNextDetect();
-      }, 40);
+        const now = Date.now();
+        if (now - state.lastStatusUpdate >= 400) {
+          state.lastStatusUpdate = now;
+          setCameraStatus(
+            (state.engineName || 'HD') +
+            ' \u00B7 ' + targetW + 'x' + targetH +
+            ' \u00B7 ' + elapsed + 'ms',
+            'success'
+          );
+        }
+      } catch (err) {
+        if (!state.isCameraRunning || state.cameraMode !== 'native') return;
+        if (state.engineName === 'Native') {
+          const wasmDetector = await createWasmDetector();
+          if (!state.isCameraRunning || state.cameraMode !== 'native') return;
+          if (wasmDetector) {
+            state.barcodeDetector = wasmDetector;
+            state.engineName = 'WASM';
+            state.lastStatusUpdate = 0;
+            setCameraStatus('Switched to WASM scanner \u00B7 Hold ~20cm away', 'success');
+            return;
+          }
+        }
+
+        const now = Date.now();
+        if (now - state.lastStatusUpdate >= 800) {
+          state.lastStatusUpdate = now;
+          setCameraStatus('Scan frame error: ' + (err && err.message ? err.message : String(err)), 'error');
+        }
+      } finally {
+        state.isDecoding = false;
+        if (state.isCameraRunning && state.cameraMode === 'native') {
+          scheduleNextDetect();
+        }
+      }
+    }
+
+    function scheduleNextDetect() {
+      cancelScheduledFrame();
+      if (!state.isCameraRunning || state.cameraMode !== 'native') return;
+
+      const video = el.cameraVideo;
+      if (typeof video.requestVideoFrameCallback === 'function') {
+        state.rvfcId = video.requestVideoFrameCallback(() => {
+          state.rvfcId = null;
+          runDecodeFrame(true);
+        });
+      } else {
+        state.scanLoopTimer = setTimeout(() => {
+          state.scanLoopTimer = null;
+          runDecodeFrame(false);
+        }, 30);
+      }
     }
 
     function setCameraStatus(text, tone = '') {
@@ -1928,18 +2199,57 @@
       }
 
       el.cameraToggleBtn.disabled = true;
+      if (state.warmIdleTimer) {
+        clearTimeout(state.warmIdleTimer);
+        state.warmIdleTimer = null;
+      }
+
+      // Warm standby resume if track is still live
+      if (state.isCameraWarmStandby && state.mediaStream && state.barcodeDetector) {
+        const track = state.mediaStream.getVideoTracks()[0];
+        if (track && track.readyState === 'live') {
+          try {
+            state.cameraMode = 'native';
+            state.lastStatusUpdate = 0;
+            state.lastVideoTime = -1;
+            el.readerWrapper.hidden = false;
+            el.nativeScannerView.hidden = false;
+            await el.cameraVideo.play();
+            state.isCameraRunning = true;
+            state.isCameraWarmStandby = false;
+            el.cameraToggleBtn.textContent = '\u23F9 Stop';
+            el.cameraToggleBtn.classList.add('active');
+            setCameraStatus((state.engineName || 'HD') + ' scanner resumed', 'success');
+            scheduleNextDetect();
+            el.cameraToggleBtn.disabled = false;
+            return;
+          } catch (_) {
+            await cleanupCameraResources();
+          }
+        } else {
+          await cleanupCameraResources();
+        }
+      }
+
       setCameraStatus('Starting HD camera...');
 
       try {
         // Fast path: Native BarcodeDetector (Android) or ZXing-C++ WASM (iOS Safari)
         const detector = await getBarcodeDetector();
         if (detector) {
+          if (state.engineName === 'WASM' && state.wasmWarmupPromise) {
+            setCameraStatus('Loading WASM scanner...');
+            await state.wasmWarmupPromise;
+          }
+
           state.barcodeDetector = detector;
           state.lastStatusUpdate = 0;
+          state.lastVideoTime = -1;
 
           const stream = await openHdCameraStream();
           state.mediaStream = stream;
           state.cameraMode = 'native';
+          state.isCameraWarmStandby = false;
 
           el.readerWrapper.hidden = false;
           el.nativeScannerView.hidden = false;
@@ -1950,7 +2260,7 @@
           state.isCameraRunning = true;
           el.cameraToggleBtn.textContent = '\u23F9 Stop';
           el.cameraToggleBtn.classList.add('active');
-          setCameraStatus((state.engineName || 'HD') + ' scanner active \u00B7 Hold ~20cm away', 'success');
+          setCameraStatus((state.engineName || 'HD') + ' scanner active \u00B7 Align barcode in box', 'success');
           scheduleNextDetect();
           return;
         }
@@ -2011,11 +2321,54 @@
       }
     }
 
-    async function cleanupCameraResources() {
-      if (state.scanLoopTimer) {
-        clearTimeout(state.scanLoopTimer);
-        state.scanLoopTimer = null;
+    function pauseCameraWarm() {
+      cancelScheduledFrame();
+      state.isCameraRunning = false;
+      state.isDecoding = false;
+      state.isCameraWarmStandby = true;
+
+      if (state.mediaStream && state.torchOn) {
+        const tracks = state.mediaStream.getTracks();
+        tracks.forEach((track) => {
+          if (typeof track.applyConstraints === 'function') {
+            track.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
+          }
+        });
+        state.torchOn = false;
+        el.torchBtn.classList.remove('active');
+        el.torchBtn.textContent = 'Flash';
       }
+
+      try {
+        el.cameraVideo.pause();
+      } catch (_) {}
+
+      el.nativeScannerView.hidden = true;
+      el.readerWrapper.hidden = true;
+      el.cameraToggleBtn.innerHTML = '&#128247; Scan';
+      el.cameraToggleBtn.classList.remove('active');
+      el.cameraToggleBtn.disabled = false;
+      setCameraStatus('');
+
+      if (state.warmIdleTimer) {
+        clearTimeout(state.warmIdleTimer);
+      }
+      state.warmIdleTimer = setTimeout(() => {
+        state.warmIdleTimer = null;
+        cleanupCameraResources();
+      }, CONFIG.WARM_CAMERA_IDLE_MS);
+    }
+
+    async function cleanupCameraResources() {
+      cancelScheduledFrame();
+      state.isDecoding = false;
+      state.lastVideoTime = -1;
+
+      if (state.warmIdleTimer) {
+        clearTimeout(state.warmIdleTimer);
+        state.warmIdleTimer = null;
+      }
+      state.isCameraWarmStandby = false;
 
       if (state.mediaStream) {
         const tracks = state.mediaStream.getTracks();
@@ -2034,11 +2387,13 @@
       el.nativeScannerView.hidden = true;
       el.torchBtn.hidden = true;
       el.torchBtn.classList.remove('active');
+      el.torchBtn.textContent = 'Flash';
       state.torchOn = false;
       el.zoomBtn.hidden = true;
       el.zoomBtn.classList.remove('active');
-      el.zoomBtn.textContent = '2x';
-      state.zoomOn = false;
+      el.zoomBtn.textContent = '1x';
+      state.zoomLevels = [1];
+      state.zoomIndex = 0;
 
       if (state.html5QrCode) {
         try {
@@ -2055,7 +2410,7 @@
     }
 
     async function stopCamera({ focusBarcode = false } = {}) {
-      if (!state.isCameraRunning && !state.mediaStream && !state.html5QrCode) return;
+      if (!state.isCameraRunning && !state.isCameraWarmStandby && !state.mediaStream && !state.html5QrCode) return;
       el.cameraToggleBtn.disabled = true;
       try {
         await cleanupCameraResources();
@@ -2085,7 +2440,6 @@
         playBeep('error');
         triggerVibrate('error');
         showToast('Please select a Round before scanning!', 'warning', 2500);
-        if (state.cameraMode === 'native') scheduleNextDetect();
         return;
       }
 
@@ -2098,7 +2452,11 @@
       el.qtyInput.value = '';
       state.lastInputMethod = 'Camera';
 
-      await stopCamera({ focusBarcode: false });
+      if (state.keepCameraWarm && state.cameraMode === 'native' && state.mediaStream) {
+        pauseCameraWarm();
+      } else {
+        await stopCamera({ focusBarcode: false });
+      }
       focusQtyInput();
       showToast('Scanned ' + code + ' — enter quantity', 'success', 2000);
     }
@@ -2109,6 +2467,16 @@
           stopCamera({ focusBarcode: true });
         } else {
           startCamera();
+        }
+      });
+
+      el.keepCamBtn.addEventListener('click', () => {
+        state.keepCameraWarm = !state.keepCameraWarm;
+        el.keepCamBtn.classList.toggle('active', state.keepCameraWarm);
+        el.keepCamBtn.setAttribute('aria-pressed', state.keepCameraWarm ? 'true' : 'false');
+        el.keepCamBtn.textContent = state.keepCameraWarm ? 'Keep Cam: On' : 'Keep Cam';
+        if (!state.keepCameraWarm && state.isCameraWarmStandby) {
+          cleanupCameraResources();
         }
       });
 
@@ -2267,13 +2635,17 @@
       });
 
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
+        if (document.visibilityState === 'hidden') {
+          if (state.isCameraRunning || state.isCameraWarmStandby || state.mediaStream || state.html5QrCode) {
+            stopCamera({ focusBarcode: false });
+          }
+        } else if (document.visibilityState === 'visible' && !state.isCameraRunning) {
           syncBranchState({ silent: true });
         }
       });
 
       setInterval(() => {
-        if (document.visibilityState === 'visible') {
+        if (document.visibilityState === 'visible' && !state.isCameraRunning) {
           syncBranchState({ silent: true });
         }
       }, CONFIG.SYNC_INTERVAL_MS);

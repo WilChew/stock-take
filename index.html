@@ -1647,7 +1647,10 @@
             ? window.BarcodeDetectionAPI.BarcodeDetector
             : null);
 
-        if (!DetectorClass) return null;
+        if (!DetectorClass) {
+          state.detectorPromise = null;
+          return null;
+        }
 
         state.engineName = isNative ? 'Native' : 'WASM';
 
@@ -1793,11 +1796,12 @@
           try {
             const vw = video.videoWidth;
             const vh = video.videoHeight;
-            const cropW = Math.round(vw * 0.88);
-            const cropH = Math.round(vh * 0.52);
+            const cropW = Math.round(vw * 0.90);
+            const cropH = Math.round(vh * 0.72);
             const cropX = Math.round((vw - cropW) / 2);
             const cropY = Math.round((vh - cropH) / 2);
-            const scale = cropW > 1280 ? (1280 / cropW) : 1;
+            const maxDim = Math.max(cropW, cropH);
+            const scale = maxDim > 1024 ? (1024 / maxDim) : 1;
             const targetW = Math.round(cropW * scale);
             const targetH = Math.round(cropH * scale);
 
@@ -1958,7 +1962,7 @@
         state.isCameraRunning = true;
         el.cameraToggleBtn.textContent = '\u23F9 Stop';
         el.cameraToggleBtn.classList.add('active');
-        setCameraStatus('Camera active. Point at any barcode.', 'success');
+        setCameraStatus('Fallback (html5-qrcode) active. Point at Code 39 / 128 barcode.', 'success');
       } catch (err) {
         await cleanupCameraResources();
         el.readerWrapper.hidden = true;
@@ -2207,7 +2211,11 @@
       initRoundControls();
       initCameraControls();
       initManualControls();
-      preloadBarcodeDetector();
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', preloadBarcodeDetector, { once: true });
+      } else {
+        preloadBarcodeDetector();
+      }
 
       el.refreshBtn.addEventListener('click', () => {
         syncBranchState({ silent: false });

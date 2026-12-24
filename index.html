@@ -1635,44 +1635,69 @@
       };
     }
 
+    async function createDetectorFromClass(DetectorClass) {
+      if (!DetectorClass) return null;
+      try {
+        let formats = DETECTOR_FORMATS;
+        if (typeof DetectorClass.getSupportedFormats === 'function') {
+          const supported = await DetectorClass.getSupportedFormats();
+          if (Array.isArray(supported) && supported.length > 0) {
+            const filtered = DETECTOR_FORMATS.filter((fmt) => supported.includes(fmt));
+            if (filtered.length > 0) formats = filtered;
+          }
+        }
+        return new DetectorClass({ formats });
+      } catch (_) {
+        try {
+          return new DetectorClass();
+        } catch (__) {
+          return null;
+        }
+      }
+    }
+
+    async function createWasmDetector() {
+      const WasmClass =
+        window.BarcodeDetectionAPI && typeof window.BarcodeDetectionAPI.BarcodeDetector === 'function'
+          ? window.BarcodeDetectionAPI.BarcodeDetector
+          : null;
+      return createDetectorFromClass(WasmClass);
+    }
+
     function getBarcodeDetector() {
       if (state.barcodeDetector) return Promise.resolve(state.barcodeDetector);
       if (state.detectorPromise) return state.detectorPromise;
 
       state.detectorPromise = (async () => {
-        const isNative = typeof window.BarcodeDetector === 'function';
-        const DetectorClass = isNative
-          ? window.BarcodeDetector
-          : (window.BarcodeDetectionAPI && typeof window.BarcodeDetectionAPI.BarcodeDetector === 'function'
-            ? window.BarcodeDetectionAPI.BarcodeDetector
-            : null);
-
-        if (!DetectorClass) {
-          state.detectorPromise = null;
-          return null;
-        }
-
-        state.engineName = isNative ? 'Native' : 'WASM';
-
-        try {
-          let formats = DETECTOR_FORMATS;
-          if (typeof DetectorClass.getSupportedFormats === 'function') {
-            const supported = await DetectorClass.getSupportedFormats();
-            if (Array.isArray(supported) && supported.length > 0) {
-              const filtered = DETECTOR_FORMATS.filter((fmt) => supported.includes(fmt));
-              if (filtered.length > 0) formats = filtered;
+        // 1. Try native BarcodeDetector first, but self-test it because some Android devices
+        //    expose the API yet throw "Barcode detection service unavailable" without GMS ML Kit.
+        if (typeof window.BarcodeDetector === 'function') {
+          const nativeDetector = await createDetectorFromClass(window.BarcodeDetector);
+          if (nativeDetector) {
+            try {
+              const tiny = document.createElement('canvas');
+              tiny.width = 16;
+              tiny.height = 16;
+              await nativeDetector.detect(tiny);
+              state.engineName = 'Native';
+              state.barcodeDetector = nativeDetector;
+              return nativeDetector;
+            } catch (_) {
+              // Native service unavailable — fall through to ZXing-C++ WASM
             }
           }
-          state.barcodeDetector = new DetectorClass({ formats });
-        } catch (_) {
-          try {
-            state.barcodeDetector = new DetectorClass();
-          } catch (__) {
-            state.detectorPromise = null;
-            return null;
-          }
         }
-        return state.barcodeDetector;
+
+        // 2. Fallback to ZXing-C++ WASM (works on iPhone Safari and all Android phones)
+        const wasmDetector = await createWasmDetector();
+        if (wasmDetector) {
+          state.engineName = 'WASM';
+          state.barcodeDetector = wasmDetector;
+          return wasmDetector;
+        }
+
+        state.detectorPromise = null;
+        return null;
       })();
 
       return state.detectorPromise;
@@ -1841,6 +1866,19 @@
               );
             }
           } catch (err) {
+            // Runtime fallback: if Android Native BarcodeDetector fails mid-scan, switch seamlessly to WASM
+            if (state.engineName === 'Native') {
+              const wasmDetector = await createWasmDetector();
+              if (wasmDetector) {
+                state.barcodeDetector = wasmDetector;
+                state.engineName = 'WASM';
+                state.lastStatusUpdate = 0;
+                setCameraStatus('Switched to WASM scanner \u00B7 Hold ~20cm away', 'success');
+                scheduleNextDetect();
+                return;
+              }
+            }
+
             const now = Date.now();
             if (now - state.lastStatusUpdate >= 800) {
               state.lastStatusUpdate = now;

@@ -487,11 +487,17 @@
       box-shadow: 0 0 6px rgba(248, 113, 113, 0.85);
     }
 
-    .btn-torch {
+    .scanner-overlay-actions {
       position: absolute;
       top: 0.5rem;
       right: 0.5rem;
       z-index: 2;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .btn-torch {
       min-height: 40px;
       min-width: 40px;
       padding: 0.35rem 0.7rem;
@@ -507,6 +513,17 @@
       background: #f59e0b;
       color: #0f172a;
       border-color: #fde68a;
+    }
+
+    .two-col-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: var(--space-2);
+      margin-bottom: var(--space-3);
+    }
+
+    .two-col-row .field {
+      margin-bottom: 0;
     }
 
     #reader {
@@ -848,7 +865,7 @@
       <section id="entryCard" class="card" aria-labelledby="entryTitle">
         <div class="card-header">
           <h2 id="entryTitle" class="card-title">Scan / Enter Item</h2>
-          <span class="badge-count">1D / 2D</span>
+          <span class="badge-count">Code 39 / 128</span>
         </div>
 
         <form id="manualForm" novalidate>
@@ -874,11 +891,41 @@
                     <div class="scan-guide-line"></div>
                   </div>
                 </div>
-                <button type="button" id="torchBtn" class="btn-torch" hidden aria-label="Toggle flashlight">Flash</button>
+                <div class="scanner-overlay-actions">
+                  <button type="button" id="zoomBtn" class="btn-torch" hidden aria-label="Toggle 2x zoom">2x</button>
+                  <button type="button" id="torchBtn" class="btn-torch" hidden aria-label="Toggle flashlight">Flash</button>
+                </div>
               </div>
               <div id="reader"></div>
             </div>
             <p id="cameraStatus" class="camera-status" aria-live="polite" hidden></p>
+          </div>
+
+          <div class="two-col-row">
+            <div class="field">
+              <label for="binInput">BIN</label>
+              <input
+                type="text"
+                id="binInput"
+                placeholder="e.g. A1-01"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+                enterkeyhint="next"
+              >
+            </div>
+            <div class="field">
+              <label for="uomInput">UOM</label>
+              <input
+                type="text"
+                id="uomInput"
+                placeholder="e.g. PC, BOX"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+                enterkeyhint="next"
+              >
+            </div>
           </div>
 
           <div class="field">
@@ -974,6 +1021,9 @@
       useCanvasFallback: false,
       scanCanvas: null,
       torchOn: false,
+      zoomOn: false,
+      zoomMin: 1,
+      zoomTarget: 2,
       isCameraRunning: false,
       lastScanTimestamp: 0,
       lastInputMethod: 'Manual',
@@ -1009,11 +1059,14 @@
       readerWrapper: document.getElementById('readerWrapper'),
       nativeScannerView: document.getElementById('nativeScannerView'),
       cameraVideo: document.getElementById('cameraVideo'),
+      zoomBtn: document.getElementById('zoomBtn'),
       torchBtn: document.getElementById('torchBtn'),
       cameraStatus: document.getElementById('cameraStatus'),
 
       manualForm: document.getElementById('manualForm'),
       barcodeInput: document.getElementById('barcodeInput'),
+      binInput: document.getElementById('binInput'),
+      uomInput: document.getElementById('uomInput'),
       qtyInput: document.getElementById('qtyInput'),
       submitBtn: document.getElementById('submitBtn'),
 
@@ -1352,6 +1405,8 @@
             branch: String(row.branch || state.branch),
             round: String(row.round || ''),
             barcode: String(row.barcode || ''),
+            bin: String(row.bin || ''),
+            uom: String(row.uom || ''),
             quantity: Number(row.quantity) || 1,
             inputMethod: String(row.inputMethod || 'Manual'),
             status: 'success',
@@ -1410,15 +1465,18 @@
 
         const qtySpan = document.createElement('span');
         qtySpan.className = 'log-qty';
-        qtySpan.textContent = 'x ' + entry.quantity;
+        qtySpan.textContent = 'x ' + entry.quantity + (entry.uom ? ' ' + entry.uom : '');
 
         top.appendChild(barcodeSpan);
         top.appendChild(qtySpan);
 
         const meta = document.createElement('div');
         meta.className = 'log-meta';
-        meta.textContent =
-          'R' + entry.round + ' · ' + entry.inputMethod + ' · ' + entry.timestamp;
+        const parts = ['R' + entry.round];
+        if (entry.bin) parts.push('BIN: ' + entry.bin);
+        parts.push(entry.inputMethod);
+        parts.push(entry.timestamp);
+        meta.textContent = parts.join(' \u00B7 ');
 
         main.appendChild(top);
         main.appendChild(meta);
@@ -1473,6 +1531,8 @@
         branch: entry.branch,
         round: entry.round,
         barcode: String(entry.barcode),
+        bin: String(entry.bin || ''),
+        uom: String(entry.uom || ''),
         quantity: Number(entry.quantity),
         inputMethod: entry.inputMethod
       };
@@ -1508,7 +1568,7 @@
       renderRecentLogs();
     }
 
-    function submitRecord({ barcode, quantity, inputMethod }) {
+    function submitRecord({ barcode, bin, uom, quantity, inputMethod }) {
       const round = getValidRound();
       if (!round) {
         playBeep('error');
@@ -1524,6 +1584,8 @@
         branch: state.branch,
         round: round,
         barcode: String(barcode).trim(),
+        bin: String(bin || '').trim(),
+        uom: String(uom || '').trim(),
         quantity: Number(quantity) || 1,
         inputMethod: inputMethod,
         status: 'pending',
@@ -1550,42 +1612,14 @@
     }
 
     /* =====================================================================
-     *  Camera Scanner (Native BarcodeDetector / ZXing-WASM + html5-qrcode fallback)
+     *  Camera Scanner (Strictly Code 39 & Code 128 — Native / ZXing-WASM + Fallback)
      * ===================================================================== */
-    const DETECTOR_FORMATS = [
-      'ean_13',
-      'ean_8',
-      'upc_a',
-      'upc_e',
-      'code_128',
-      'code_39',
-      'code_93',
-      'codabar',
-      'itf',
-      'qr_code',
-      'data_matrix',
-      'pdf417',
-      'aztec'
-    ];
+    const DETECTOR_FORMATS = ['code_39', 'code_128'];
 
     function getSupportedFormats() {
       if (typeof Html5QrcodeSupportedFormats === 'undefined') return undefined;
       const f = Html5QrcodeSupportedFormats;
-      return [
-        f.QR_CODE,
-        f.DATA_MATRIX,
-        f.AZTEC,
-        f.PDF_417,
-        f.EAN_13,
-        f.EAN_8,
-        f.UPC_A,
-        f.UPC_E,
-        f.CODE_128,
-        f.CODE_39,
-        f.CODE_93,
-        f.CODABAR,
-        f.ITF
-      ].filter((item) => item !== undefined);
+      return [f.CODE_39, f.CODE_128].filter((item) => item !== undefined);
     }
 
     function getScanConfig() {
@@ -1632,6 +1666,14 @@
         {
           video: {
             facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          },
+          audio: false
+        },
+        {
+          video: {
+            facingMode: { ideal: 'environment' },
             width: { ideal: 1280 },
             height: { ideal: 720 }
           },
@@ -1661,6 +1703,11 @@
       el.torchBtn.textContent = 'Flash';
       state.torchOn = false;
 
+      el.zoomBtn.hidden = true;
+      el.zoomBtn.classList.remove('active');
+      el.zoomBtn.textContent = '2x';
+      state.zoomOn = false;
+
       const track = stream.getVideoTracks()[0];
       if (!track || typeof track.getCapabilities !== 'function') return;
 
@@ -1672,7 +1719,27 @@
         if (caps && caps.torch) {
           el.torchBtn.hidden = false;
         }
+        if (caps && caps.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max >= 1.5) {
+          state.zoomMin = typeof caps.zoom.min === 'number' ? caps.zoom.min : 1;
+          state.zoomTarget = Math.min(2, caps.zoom.max);
+          el.zoomBtn.hidden = false;
+        }
       } catch (_) {}
+    }
+
+    async function toggleZoom() {
+      if (!state.mediaStream) return;
+      const track = state.mediaStream.getVideoTracks()[0];
+      if (!track) return;
+      const next = !state.zoomOn;
+      try {
+        await track.applyConstraints({ advanced: [{ zoom: next ? state.zoomTarget : state.zoomMin }] });
+        state.zoomOn = next;
+        el.zoomBtn.classList.toggle('active', next);
+        el.zoomBtn.textContent = next ? '1x' : '2x';
+      } catch (_) {
+        showToast('Zoom unavailable', 'warning', 1600);
+      }
     }
 
     async function toggleTorch() {
@@ -1872,6 +1939,10 @@
       el.torchBtn.hidden = true;
       el.torchBtn.classList.remove('active');
       state.torchOn = false;
+      el.zoomBtn.hidden = true;
+      el.zoomBtn.classList.remove('active');
+      el.zoomBtn.textContent = '2x';
+      state.zoomOn = false;
 
       if (state.html5QrCode) {
         try {
@@ -1949,6 +2020,10 @@
         toggleTorch();
       });
 
+      el.zoomBtn.addEventListener('click', () => {
+        toggleZoom();
+      });
+
       window.addEventListener('pagehide', () => {
         cleanupCameraResources();
       });
@@ -1976,6 +2051,20 @@
           playBeep('success');
           triggerVibrate('success');
           flashCard(el.entryCard);
+          focusQtyInput();
+        }
+      });
+
+      el.binInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          el.uomInput.focus();
+        }
+      });
+
+      el.uomInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
           focusQtyInput();
         }
       });
@@ -2011,17 +2100,24 @@
           return;
         }
 
+        const bin = el.binInput.value.trim();
+        const uom = el.uomInput.value.trim();
+
         playBeep('success');
         triggerVibrate('success');
         flashCard(el.entryCard);
 
         submitRecord({
           barcode: barcode,
+          bin: bin,
+          uom: uom,
           quantity: qty,
           inputMethod: state.lastInputMethod
         });
 
         el.barcodeInput.value = '';
+        el.binInput.value = '';
+        el.uomInput.value = '';
         el.qtyInput.value = '';
         state.lastInputMethod = 'Manual';
         focusBarcodeInput();

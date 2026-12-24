@@ -11,7 +11,7 @@
  */
 
 // 写入表头定义（顺序与前端提交字段对应）
-const HEADERS = ['Timestamp', 'Branch', 'Round', 'Barcode', 'Quantity', 'InputMethod'];
+const HEADERS = ['Timestamp', 'Branch', 'Round', 'Barcode', 'BIN', 'UOM', 'Quantity', 'InputMethod'];
 
 // 按分行保存当前 Round 的设置表（存储在主 Spreadsheet 中）
 const SETTINGS_SHEET_NAME = '_BranchSettings';
@@ -128,6 +128,8 @@ function doPost(e) {
 
     const roundRaw = String(data.round || '').trim();
     const barcode = String(data.barcode || '').trim();
+    const bin = String(data.bin || '').trim();
+    const uom = String(data.uom || '').trim();
     const quantity = Number(data.quantity) > 0 ? Number(data.quantity) : 1;
     const inputMethod = String(data.inputMethod || 'Manual').trim();
     const timestamp = String(data.timestamp || formatNow()).trim();
@@ -146,13 +148,16 @@ function doPost(e) {
 
     const nextRow = sheet.getLastRow() + 1;
 
-    // 先将 Barcode 单元格强制设为纯文本格式 '@'，再写入字符串，防止前导零丢失或变成科学计数法
+    // 先将 Barcode 和 BIN 单元格强制设为纯文本格式 '@'，防止前导零丢失或误转为日期/科学计数法
     sheet.getRange(nextRow, 4).setNumberFormat('@');
-    sheet.getRange(nextRow, 1, 1, 6).setValues([[
+    sheet.getRange(nextRow, 5).setNumberFormat('@');
+    sheet.getRange(nextRow, 1, 1, 8).setValues([[
       timestamp,
       branch,
       roundValue,
       barcode,
+      bin,
+      uom,
       quantity,
       inputMethod
     ]]);
@@ -198,15 +203,32 @@ function getRecentBranchScans(branch, limit) {
   const maxItems = limit > 0 ? limit : 10;
   const startRow = Math.max(2, lastRow - maxItems + 1);
   const numRows = lastRow - startRow + 1;
+  const colCount = Math.min(HEADERS.length, Math.max(6, sheet.getLastColumn()));
+  const headerRow = sheet.getRange(1, 1, 1, colCount).getDisplayValues()[0];
+  const hasBinUom = String(headerRow[4] || '').trim().toUpperCase() === 'BIN';
 
-  // 使用 getDisplayValues() 保留时间格式与条码前导零
-  const values = sheet.getRange(startRow, 1, numRows, 6).getDisplayValues();
+  // 使用 getDisplayValues() 保留时间格式与条码/BIN 前导零
+  const values = sheet.getRange(startRow, 1, numRows, hasBinUom ? 8 : 6).getDisplayValues();
   return values.map(function (row) {
+    if (hasBinUom) {
+      return {
+        timestamp: row[0] || '',
+        branch: row[1] || branch,
+        round: row[2] || '',
+        barcode: row[3] || '',
+        bin: row[4] || '',
+        uom: row[5] || '',
+        quantity: Number(row[6]) || 1,
+        inputMethod: row[7] || 'Manual'
+      };
+    }
     return {
       timestamp: row[0] || '',
       branch: row[1] || branch,
       round: row[2] || '',
       barcode: row[3] || '',
+      bin: '',
+      uom: '',
       quantity: Number(row[4]) || 1,
       inputMethod: row[5] || 'Manual'
     };
@@ -310,8 +332,8 @@ function getOrCreateBranchSheet(ss, sheetName) {
     headerRange.setValues([HEADERS]);
     headerRange.setFontWeight('bold');
     sheet.setFrozenRows(1);
-    // 将 D 列（Barcode）整列预设为纯文本格式
-    sheet.getRange('D:D').setNumberFormat('@');
+    // 将 D 列（Barcode）和 E 列（BIN）整列预设为纯文本格式
+    sheet.getRange('D:E').setNumberFormat('@');
   }
 
   return sheet;
